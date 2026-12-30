@@ -15,7 +15,9 @@ bare=$(printf '%s' "$cmd" | sed -E 's/\\"[^"]*\\"//g; s/'"'[^']*'"'//g; s/\\\\\\
 option 'git[^|;&]* commit[^|;&]* -[a-zA-Z]*n' && block "never skip the checks. Fix what they found."
 has '--no-verif' && block "never skip the checks. Fix what they found."
 option '(^|[;&|( ])HUSKY=0' && block "never skip the checks. Fix what they found."
-has 'core\.hookspath' && block "don't switch the checks off."
+# Looking at this setting is fine. Changing it switches the checks off.
+changes=$(printf '%s' "$cmd" | sed -E 's/(^|\\n|[;&|(]) *git( -C [^ ;&|]+)? config( --(local|global|system|worktree|get|show-origin|show-scope)| get)* core\.[Hh]ooks[Pp]ath( 2>\/dev\/null)? *($|\\n|[;&|)])/;/g')
+printf '%s' "$changes" | grep -iq 'core\.hookspath' && block "don't switch the checks off."
 if option 'git[^|;&]* push[^|;&]* (--force([^-]|$)|-[a-zA-Z]*f|\+[^ ])' || has 'git[^|;&]* push[^|;&]* (\\"|'"'"')\+'; then
   block "no force-pushing, because it can erase other people's work. After a rebase, use --force-with-lease."
 fi

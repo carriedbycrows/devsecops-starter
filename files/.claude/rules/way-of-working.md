@@ -21,7 +21,7 @@ The person you work with decides what we build and whether it works. They may no
 - Find the cause of a problem before you change anything. After three failed fixes, stop and say what you know.
 - Never skip, delete or loosen a test or a check to make it pass. If one is wrong, say so and let the person decide. With their yes, write `Check-exception: the reason` in the commit message.
 - Code that no test can say anything useful about, such as a changed text, needs none. Write `No-test: the reason` in the commit message.
-- Never put passwords or keys in code, logs or this chat. If one gets out, it must be replaced, not just deleted.
+- Never put passwords or keys in code, logs or this chat. If one gets out, it must be replaced, not just deleted. No commit message lets one through. Only if it's made up, and with the person's yes, end its line with `gitleaks:allow reason: why`.
 - Ask before you add a package or a paid service. Say what it's for and what it costs.
 - Change the database through files in Git, never by hand in the live one.
 - Say what you ran and what it answered. Never say that something works if you didn't see it work.

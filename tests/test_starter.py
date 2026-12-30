@@ -215,6 +215,17 @@ class Passwords(Installed):
         (self.project / name).unlink()
         return r.returncode != 0
 
+    def test_only_a_reason_on_the_line_itself_lets_a_made_up_password_through(self):
+        line = f'{PW} = "{FAKE}"'
+        for text, message, want in [(line, "try\n\nCheck-exception: the person said yes", 1), (line + "  # gitleaks:allow reason: made up", "try", 0)]:
+            with self.subTest(message=message, text=text):
+                self.write(self.project, {"a.py": text + "\n"})
+                git("add", "a.py", cwd=self.project)
+                r = git("commit", "-qm", message, cwd=self.project, ok=None)
+                self.assertEqual(r.returncode, want, r.stderr)
+        # Claude has to know this, or it offers a way out that doesn't work.
+        self.assertIn("gitleaks:allow reason:", (self.project / ".claude/rules/way-of-working.md").read_text())
+
     def test_stops(self):
         cases = [
             (f'{PW} = "{FAKE}"', "a.py"),
@@ -340,6 +351,9 @@ class Guard(Installed):
             "find .starter -name '*.sh' -exec rm {} +", "git push origin '+main'", 'git push origin "+main"',
             "echo 'a.py:plain:1' >> .gitleaksignore", "printf x > osv-scanner.toml", "echo x > web/osv-scanner.toml", "rm zizmor.yml",
             "HUSKY=0 git commit -m x", "sed -i '1d' .husky/pre-commit",
+            "git config --unset core.hooksPath", "git config core.hooksPath ''", "git config core.hooksPath && git config core.hooksPath x",
+            "git config --local core.hooksPath /dev/null", "git -c core.hooksPath=/dev/null commit -m x", "echo x | xargs git config core.hooksPath",
+            "git config core.hooksPath \\\n /dev/null", "git config set core.hooksPath x", "git config --global core.hooksPath ~/hooks",
             "touch .env && cat .env", "ls .env; source .env", "node --env-file=.env a.js && cat .env",
         ]:
             with self.subTest(c):
@@ -365,6 +379,8 @@ class Guard(Installed):
             "rm -rf build && ls .starter", "git diff .githooks", "cat .gitleaksignore osv-scanner.toml", "cat .husky/pre-commit",
             "git push --force-with-lease", "cp .env.sample .env", "git rm --cached .env", 'gh pr create --title "x" --body "Explains .env"',
             "find .github -name '*.yml'", "cd .github && ls", "sed -i 's|a|b|' src/app.ts",
+            "git config core.hooksPath", "git config --get core.hooksPath", "git config get core.hooksPath 2>/dev/null",
+            "git status; git config --local core.hooksPath || echo none", 'echo "$(git config core.hooksPath)"', "git -C web config core.hookspath | cat",
             "node --env-file=.env app.js", "docker compose --env-file .env up", "ls -la .env", "touch .env", "test -f .env && echo yes",
             # Merging and deploying are the person's choice, so the starter leaves them alone.
             "gh pr merge 3 --squash", "git merge feature", "vercel --prod", "npx wrangler deploy", "npm publish",

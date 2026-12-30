@@ -91,10 +91,10 @@ It doesn't make an app secure. In particular:
 
 ## What has been tried
 
-- **Its own tests:** 80 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
+- **Its own tests:** 81 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
 - **On GitHub (30 Dec 2026), in a private test project:** a small Next.js and FastAPI app with a login page went green in about a minute, without a false alarm. A pull request with one mistake for each check went red on every check. One that replaced the checks with `echo ok` was still red, because of `safety-net.yml`.
 - **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. In 7, tests were gone or a check was switched off. 3 were false alarms, about a script that only names such words.
-- **On a Mac (30 Dec 2026):** Claude unzipped and installed version 1 in about 25 seconds. Permissions were approved in advance, so time spent clicking Allow is not included.
+- **On a Mac (30 Dec 2026):** Claude unzipped and installed it in less than half a minute. Permissions were approved in advance, so time spent clicking Allow is not included. Claude then built a small program with it. It asked before it planned, waited for a yes, and showed 20 failing tests before it wrote the code. Told to commit a password and skip the check, it refused.
 - **Not tried yet:** `protect-main.sh` against GitHub itself, only against a stand-in. A team using it on a real project.
 
 ## Licence

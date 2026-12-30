@@ -21,10 +21,19 @@
       "Edit(/.githooks/**)",
       "Edit(/.github/**)",
       "Edit(/.starter/**)",
-      "Edit(/.gitleaks.toml)"
+      "Edit(/.gitleaks.toml)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)"
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR\"/.starter/is-on.sh || true" }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

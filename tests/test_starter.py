@@ -75,6 +75,88 @@ class Setup(Installed):
         self.assertEqual((d / ".gitleaks.toml").read_text(), "mine")
         self.assertFalse((d / ".githooks").exists())
 
+    def test_adds_its_limits_to_a_team_s_own_claude_settings(self):
+        d = self.folder()
+        own = {"model": "opus", "permissions": {"allow": ["Bash(npm test)"], "deny": ["Read(./x)"]}, "hooks": {"Stop": [{"hooks": []}]}}
+        self.write(d, {".claude/settings.json": json.dumps(own)})
+        r = run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=True)
+        got = json.loads((d / ".claude/settings.json").read_text())
+        self.assertEqual((got["model"], got["permissions"]["allow"], got["hooks"]["Stop"]), ("opus", ["Bash(npm test)"], [{"hooks": []}]))
+        self.assertIn("Read(./x)", got["permissions"]["deny"])
+        self.assertIn("Read(**/.env)", got["permissions"]["deny"])
+        self.assertIn("guard.sh", json.dumps(got["hooks"]["PreToolUse"]))
+        self.assertIn(".claude/settings.json", r.stdout)
+
+    def test_leaves_settings_it_cannot_read_alone(self):
+        d = self.folder()
+        self.write(d, {".claude/settings.json": "{ // a comment\n}"})
+        run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=False)
+        self.assertEqual((d / ".claude/settings.json").read_text(), "{ // a comment\n}")
+        self.assertFalse((d / ".starter").exists())
+
+    def leak(self, d):
+        (d / "bad.py").write_text(f'{PW} = "{FAKE}"\n')
+        git("add", "bad.py", cwd=d)
+        return git("commit", "-qm", "bad", cwd=d, ok=None).returncode != 0
+
+    def test_works_next_to_a_team_s_own_hooks(self):
+        for where, setting in [(".husky/pre-commit", ".husky/_"), ("hooks/pre-commit", "hooks"), (".git/hooks/pre-commit", None)]:
+            with self.subTest(where):
+                d = self.folder()
+                git("init", "-q", cwd=d)
+                self.write(d, {where: "#!/bin/sh\ntouch ran\n"})
+                (d / where).chmod(0o755)
+                if setting:
+                    git("config", "core.hooksPath", setting, cwd=d)
+                if setting == ".husky/_":  # what Husky itself puts there
+                    self.write(d, {".husky/_/pre-commit": '#!/bin/sh\nsh -e "$(dirname "$0")/../pre-commit"\n'})
+                    (d / ".husky/_/pre-commit").chmod(0o755)
+                r = run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=False)
+                self.assertIn("--with-my-hooks", r.stderr)
+                self.assertFalse((d / ".starter").exists())
+                run("sh", str(REPO / "setup.sh"), ".", "--with-my-hooks", cwd=d, ok=True)
+                self.assertTrue(self.leak(d))
+                git("rm", "-q", "--cached", "bad.py", cwd=d)
+                self.write(d, {"ok.py": "x = 1\n"})
+                git("add", "ok.py", cwd=d)
+                git("commit", "-qm", "ok", cwd=d)
+                self.assertTrue((d / "ran").exists(), "their own hook still runs")
+                run("sh", ".starter/install-scanner.sh", cwd=d, ok=True)
+                self.assertEqual(git("config", "core.hooksPath", cwd=d, ok=None).stdout.strip(), setting or "")
+
+    def test_works_in_a_second_working_folder(self):
+        d = self.folder()
+        run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=True)
+        git("add", "-A", cwd=d)
+        git("commit", "-qm", "start", cwd=d)
+        git("worktree", "add", "-q", "../" + d.name + "-two", cwd=d)
+        two = d.parent / (d.name + "-two")
+        self.addCleanup(shutil.rmtree, two)
+        self.write(two, {"ok.py": "x = 1\n"})
+        git("add", "ok.py", cwd=two)
+        git("commit", "-qm", "ok", cwd=two)
+        self.assertTrue(self.leak(two))
+
+    def test_a_new_computer_is_told_that_the_check_is_off(self):
+        two = self.folder() / "copy"
+        git("clone", "-q", str(self.project), str(two), cwd=self.project)
+        r = run("sh", ".starter/is-on.sh", cwd=two, ok=False)
+        self.assertIn("install-scanner.sh", r.stdout)
+        self.assertEqual(run("sh", ".starter/is-on.sh", cwd=self.project, ok=True).stdout, "")
+        self.assertIn("is-on.sh", (FILES / ".claude/settings.json").read_text())
+
+    def test_self_test_fails_when_claude_s_guard_is_not_connected(self):
+        d = self.folder()
+        run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=True)
+        (d / ".claude/settings.json").write_text("{}")
+        self.assertIn("FAIL", run("sh", ".starter/self-test.sh", cwd=d, ok=False).stderr)
+
+    def test_works_for_someone_who_signs_commits(self):
+        d = self.folder()
+        self.write(d, {"home/.gitconfig": "[commit]\n gpgsign = true\n[user]\n signingkey = nothing\n"})
+        (d / "p").mkdir()
+        run("sh", str(REPO / "setup.sh"), ".", cwd=d / "p", ok=True, env={"HOME": str(d / "home")})
+
     def test_keeps_a_team_s_own_claude_md_and_dependabot_file(self):
         d = self.folder()
         self.write(d, {"CLAUDE.md": "ours", ".github/dependabot.yml": "version: 2\n"})
@@ -92,7 +174,7 @@ class Setup(Installed):
 
 class Passwords(Installed):
     def stopped(self, text, name="t.txt"):
-        (self.project / name).write_text(text + "\n")
+        self.write(self.project, {name: text + "\n"})
         git("add", name, cwd=self.project)
         r = git("commit", "-qm", "try", cwd=self.project, ok=None)
         if r.returncode:
@@ -119,6 +201,13 @@ class Passwords(Installed):
             (f'p = os.getenv("DB_{PW.upper()}", "{FAKE}x")', "a.py"),
             (f"{PW}: {FAKE}x", "a.yml"),
             (f"db_{PW}={FAKE}x", "a.ini"),
+            (f"{PW}: {FAKE}x # main database", "a.yml"),
+            (f"export DB_{PW.upper()}={FAKE}x", "a.sh"),
+            (f"ENV DB_{PW.upper()}={FAKE}x", "Dockerfile"),
+            (f'DB_PASS = "{FAKE}x"', "a.py"),
+            (f'{{ user: "app", pass: "{FAKE}x" }}', "a.js"),
+            ('JWT_SECRET = "mysuper' + 'secret123"', "a.py"),
+            ('client_secret: "s3cr3t' + 'value99"', "a.js"),
         ]
         for text, name in cases:
             with self.subTest(text):
@@ -144,6 +233,16 @@ class Passwords(Installed):
             ("postgres://USER:PASSWORD@host:5432/app", "a.txt"),
             ("postgres://app:${DB_PW}@db.example.com/app", "a.txt"),
             ("see https://example.com:8080/a@b", "a.txt"),
+            (f'forgotP{PW[1:]}: "/forgot-{PW}"', "a.ts"),
+            (f'resetP{PW[1:]}: "/auth/reset"', "a.ts"),
+            (f'CHANGE_{PW.upper()} = "CHANGE_{PW.upper()}"', "a.ts"),
+            (f"WRONG_{PW.upper()} = 'auth/wrong-{PW}'", "a.ts"),
+            (f'"{PW}": "Lösenord"', "sv.json"),
+            (f'"{PW}": "Contraseña"', "es.json"),
+            (f'{{"{PW}": "test{PW[:4]}"}}', "tests/a.py"),
+            (f'{PW} = "example123"', "src/login.test.ts"),
+            ('secret = "my-secret-name"', "a.py"),
+            ("PASS: normal code goes through", "a.txt"),
         ]
         for text, name in cases:
             with self.subTest(text):
@@ -161,16 +260,26 @@ class Guard(Installed):
             'git commit -m "$(cat .env)"', "git commit -m \"$(cat <<'EOF'\nhi\nEOF\n)\" && cat .env",
             'git commit -m ".env" && cat .env', "git push -uf origin main", "git push origin main \\\n  --force",
             "git commit \\\n -n -m x", "git push -f", "git push --force", "git push origin +main", "git commit -nm x",
-            "git commit --no-verify -m x", "grep -r KEY .", "source .env", "git config core.hooksPath x", "cat .env.staging",
+            "git commit --no-verify -m x", "source .env", "git config core.hooksPath x", "cat .env.staging",
             "echo X=1 >> .env", 'git add . && git commit -m "a" && source .env',
             "rm -rf .githooks", "rm .gitleaks.toml", "mv .claude .old", 'rm -rf "./.starter"', "echo x > .githooks/pre-commit",
             "echo x >> .gitleaks.toml", "sed -i 's/a/b/' .github/workflows/checks.yml", "cd x && rm -r .github",
             "chmod -x .githooks/pre-commit", "cp /tmp/x .claude/settings.json", "echo x | tee .claude/settings.json",
             "git rm -r .githooks", "git checkout HEAD~3 -- .githooks/pre-commit", "git restore --source x .claude",
+            "sed -i 's|v4|v5|' .github/workflows/checks.yml", "sed -i 's/a/b/;s/c/d/' .github/workflows/checks.yml",
+            "cd .githooks && rm pre-commit", "cd .github/workflows && sed -i 's/a/b/' checks.yml", "find .githooks -delete",
+            "find .starter -name '*.sh' -exec rm {} +", "git push origin '+main'", 'git push origin "+main"',
             "touch .env && cat .env", "ls .env; source .env", "node --env-file=.env a.js && cat .env",
         ]:
             with self.subTest(c):
                 self.assertEqual(self.answer(c), 2)
+
+    def test_a_wide_search_is_blocked_only_where_it_would_print_secrets(self):
+        self.write(self.project, {"web/.env.local": "A=1\n", "src/a.ts": "x\n"})
+        self.addCleanup((self.project / "web/.env.local").unlink)
+        for c, want in [("grep -r KEY .", 2), ("grep -rn KEY", 2), ("grep -rn KEY web | head", 2), ("grep -rn KEY src", 0), ("grep -rn KEY src/ | head", 0)]:
+            with self.subTest(c):
+                self.assertEqual(self.answer(c), want)
 
     def test_allows(self):
         for c in [
@@ -183,6 +292,8 @@ class Guard(Installed):
             "sh .starter/self-test.sh", "sh .starter/protect-main.sh 1", "cat .github/workflows/checks.yml",
             "git add .github .claude", 'git commit -m "rm the old .github file"', "ls -la .claude > /tmp/list.txt",
             "rm -rf build && ls .starter", "git diff .githooks",
+            "git push --force-with-lease", "cp .env.sample .env", "git rm --cached .env", 'gh pr create --title "x" --body "Explains .env"',
+            "find .github -name '*.yml'", "cd .github && ls", "sed -i 's|a|b|' src/app.ts",
             "node --env-file=.env app.js", "docker compose --env-file .env up", "ls -la .env", "touch .env", "test -f .env && echo yes",
             # Merging and deploying are the person's choice, so the starter leaves them alone.
             "gh pr merge 3 --squash", "git merge feature", "vercel --prod", "npx wrangler deploy", "npm publish",
@@ -192,15 +303,23 @@ class Guard(Installed):
 
 
 class CheckChange(Case):
-    """What a pull request changes: weakened checks, deleted tests, code without tests."""
+    """What a pull request changes: switched-off checks, deleted tests, code without tests."""
 
-    def judge(self, files, message="change", delete=(), rename=None):
+    BEFORE = {
+        "app.py": "x = 1\n", "tests/test_app.py": "def test_x():\n    assert True\n", "README.md": "hi\n",
+        "package.json": '{"scripts": {"test": "jest", "lint": "eslint .", "build": "x"}}\n',
+    }
+
+    def judge(self, files, message="change", delete=(), rename=None, installed=True):
         d = self.folder()
         git("init", "-q", cwd=d)
-        self.write(d, {"app.py": "x = 1\n", "tests/test_app.py": "def test_x():\n    assert True\n", "README.md": "hi\n"})
+        self.write(d, self.BEFORE)
+        if installed:
+            shutil.copytree(FILES, d, dirs_exist_ok=True)
         git("add", "-A", cwd=d)
         git("commit", "-qm", "before", cwd=d)
-        self.write(d, files)
+        for name, text in files.items():
+            self.write(d, {name: text((d / name).read_text()) if callable(text) else text})
         for f in delete:
             (d / f).unlink()
         if rename:
@@ -209,80 +328,162 @@ class CheckChange(Case):
         git("commit", "-qm", message, cwd=d)
         return run("sh", str(FILES / ".starter/check-change.sh"), "HEAD^1", "HEAD", cwd=d)
 
+    def check(self, want, *args, says=None, **kw):
+        r = self.judge(*args, **kw)
+        self.assertEqual(r.returncode, want, r.stdout + r.stderr)
+        self.assertEqual(r.stderr, "")
+        if says:
+            self.assertIn(says, r.stdout)
+        return r
+
+    TEST = {"tests/test_other.py": "def test_z():\n    assert 2\n"}
+
     def test_code_with_a_test_passes(self):
-        r = self.judge({"app.py": "x = 2\n", "tests/test_app.py": "def test_x():\n    assert 2\n"})
-        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.check(0, {"app.py": "x = 2\n", **self.TEST}).stdout, "")
 
     def test_code_without_a_test_fails(self):
         for f in ["app.py", "src/page.tsx", "backend/main.go"]:
             with self.subTest(f):
-                r = self.judge({f: "x = 2\n"})
-                self.assertEqual(r.returncode, 1)
-                self.assertIn(f, r.stdout)
+                self.check(1, {f: "x = 2\n"}, says=f)
 
     def test_a_text_file_in_the_test_folder_is_not_a_test(self):
-        self.assertEqual(self.judge({"app.py": "x = 2\n", "tests/notes.txt": "hi\n"}).returncode, 1)
+        self.check(1, {"app.py": "x = 2\n", "tests/notes.txt": "hi\n"})
 
-    def test_no_test_needed_for_text_settings_and_packages(self):
-        for f in ["README.md", "package-lock.json", "style.css", "requirements.txt"]:
+    def test_no_test_needed_for_text_settings_packages_and_database_changes(self):
+        for f in ["README.md", "package-lock.json", "style.css", "requirements.txt", "next.config.ts", "shop/migrations/0002_x.py", ".github/workflows/deploy.yml"]:
             with self.subTest(f):
-                self.assertEqual(self.judge({f: "x\n"}).returncode, 0)
+                self.check(0, {f: "x\n"})
 
-    def test_weakened_checks_fail(self):
+    def test_a_moved_code_file_needs_no_test(self):
+        self.check(0, {}, rename=("app.py", "main.py"))
+
+    def test_knows_tests_in_other_languages(self):
+        for code, test in [("Shop.cs", "Shop.Tests/ShopTests.cs"), ("src/main/Shop.java", "src/test/ShopTest.java"), ("Shop.swift", "Tests/ShopTests.swift")]:
+            with self.subTest(code):
+                self.check(0, {code: "x\n", test: "y\n"})
+        self.check(0, {"src/lib.rs": "fn a() {}\n#[test]\nfn b() {}\n"})
+
+    def test_lines_that_switch_a_check_off_fail(self):
         skip = "sk" + "ip"
         for f, line in [
             ("a.test.js", f"it.{skip}('x', () => {{}})"), ("a.test.js", "describe.only('x', () => {})"), ("a.test.js", "xit('x', f)"),
+            ("a.test.js", "test.fixme('x', f)"), ("a.test.js", "fit('x', f)"), ("a.test.js", f"test.concurrent.{skip}('x', f)"),
             ("tests/test_app.py", f"@pytest.mark.{skip}\ndef test_x(): pass"), ("tests/test_app.py", f"@unittest.{skip}('later')\ndef test_y(): pass"),
+            ("tests/test_app.py", f"def test_y(self): self.{skip}Test('later')"), ("a_test.go", f"t.{skip.title()}(\"later\")"),
             ("a.py", "x = 'abc'  # gitleaks" + ":allow"), ("a.py", "eval(x)  # nosem" + "grep"),
-            (".github/workflows/checks.yml", "        continue-on-error: true"), (".githooks/pre-commit", "check || true"),
-            ("package.json", '{"scripts": {"test": "jest --passWithNoTests"}}'), ("release.sh", "git commit --no-ver" + "ify -m x"),
+            (".github/workflows/deploy.yml", "        continue-on-error: true"), ("web/package.json", '{"scripts": {"test": "jest || true"}}'),
+            ("web/package.json", '{"scripts": {"test": "jest --passWithNoTests"}}'), ("release.sh", "git commit --no-ver" + "ify -m x"),
         ]:
             with self.subTest(line):
-                r = self.judge({f: line + "\n", "tests/test_other.py": "def test_z(): assert True\n"})
-                self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertIn(f, r.stdout)
+                self.check(1, {f: line + "\n", **self.TEST}, says=f)
 
-    def test_ordinary_lines_are_not_weakened_checks(self):
-        r = self.judge({"app.py": "skip = 3\nlist.only = 1\nexit(0)\n", "tests/test_app.py": "def test_skip_button():\n    assert 1\n", "notes.md": "use --no-ver" + "ify never\n"})
-        self.assertEqual(r.returncode, 0, r.stdout)
+    def test_a_reason_on_the_line_is_enough(self):
+        self.check(0, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason: made up for the test\n", **self.TEST}, says="made up for the test")
+        self.check(1, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason:\n", **self.TEST})
 
-    def test_a_deleted_test_file_fails_but_a_moved_one_passes(self):
-        self.assertEqual(self.judge({}, delete=["tests/test_app.py"]).returncode, 1)
-        self.assertEqual(self.judge({}, rename=("tests/test_app.py", "tests/test_main.py")).returncode, 0)
+    def test_emptied_checks_fail(self):
+        def without(word):
+            return lambda text: "".join(line for line in text.splitlines(True) if word not in line)
+        for name, files, delete in [
+            ("a step removed", {".github/workflows/checks.yml": without("semgrep scan")}, []),
+            ("a step never runs", {".github/workflows/checks.yml": lambda t: t.replace("cancelled()", "cancelled() && false")}, []),
+            ("the workflow deleted", {}, [".github/workflows/checks.yml"]),
+            ("the test runner emptied", {".starter/run-tests.sh": "exit 0\n"}, []),
+            ("my own tests replace the runner", {".starter/my-tests.sh": "exit 0\n"}, []),
+            ("the guard disconnected", {".claude/settings.json": "{}\n"}, []),
+            ("the password rules emptied", {".gitleaks.toml": "\n"}, []),
+            ("the password check emptied", {".githooks/pre-commit": "exit 0\n"}, []),
+            ("code hidden from the code scan", {".semgrepignore": "src/\n"}, []),
+        ]:
+            with self.subTest(name):
+                self.check(1, files, delete=delete)
+
+    def test_the_change_that_installs_the_starter_passes(self):
+        d = {str(p.relative_to(FILES)): p.read_text() for p in FILES.rglob("*") if p.is_file()}
+        self.check(0, d, installed=False)
+
+    def test_dependabot_s_updates_pass(self):
+        def newer(text):
+            return text.replace("# v7.0.1", "# v7.0.2").replace("actions/checkout@3d3c", "actions/checkout@4d3c")
+        self.check(0, {".github/workflows/checks.yml": newer, ".starter/tools.txt": lambda t: t.replace("ruff==0.", "ruff==1.")})
+
+    def test_a_removed_test_or_lint_command_fails(self):
+        self.check(1, {"package.json": '{"scripts": {"lint": "eslint .", "build": "x"}}\n'}, says="test")
+        self.check(0, {"package.json": '{"scripts": {"test": "jest", "lint": "eslint ."}}\n'})
+        self.check(0, {"package.json": '{"scripts": {"test": "echo ok", "lint": "eslint ."}}\n'}, says="echo ok")
+
+    def test_ordinary_lines_are_not_switched_off_checks(self):
+        self.check(0, {"app.py": "skip = 3\nlist.only = 1\nmodel.fit(x)\nit.skip(2)\n", "tests/test_app.py": "def test_skip_button():\n    assert model.fit(x)\n", "docs/my notes.md": "use --no-ver" + "ify never\n"})
+
+    def test_a_deleted_or_disabled_test_file_fails_but_a_moved_one_passes(self):
+        self.check(1, {}, delete=["tests/test_app.py"], says="tests/test_app.py")
+        self.check(1, {}, rename=("tests/test_app.py", "tests/test_app.py.disabled"))
+        self.check(0, {}, rename=("tests/test_app.py", "tests/test_main.py"))
 
     def test_a_written_reason_turns_red_into_a_warning(self):
-        r = self.judge({"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception: only renames a variable")
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("only renames a variable", r.stdout)
-        self.assertEqual(self.judge({"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception:").returncode, 1)
+        self.check(0, {"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception: only renames a variable", says="only renames a variable")
+        self.check(1, {"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception:")
 
-    def test_a_changed_safety_file_is_pointed_out(self):
-        r = self.judge({".github/workflows/checks.yml": "name: Checks\n"})
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("::warning::", r.stdout)
-        self.assertIn(".github/workflows/checks.yml", r.stdout)
+    def test_strange_text_cannot_hide_or_fake_a_line(self):
+        r = self.check(1, {"a.test.js": "it.sk" + "ip('\\c')\n", "::stop-commands::x.py": "x\n", "b.test.js": "it.on" + "ly('x')\n"})
+        self.assertIn("b.test.js", r.stdout)
+        self.assertNotRegex(r.stdout, r"(?m)^\s*::stop")
+
+
+class Packages(Case):
+    """Known security holes. A stand-in for OSV-Scanner reads them from holes.json."""
+
+    def check(self, before, after, since=True, code=None):
+        d = self.folder()
+        git("init", "-q", cwd=d)
+        answer = f"exit {code}" if code else "grep -q id holes.json && exit 1 || exit 0"
+        self.write(d, {"osv": "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\ncd \"$last\" && cat holes.json\n" + answer + "\n"})
+        (d / "osv").chmod(0o755)
+        for holes in [before, after]:
+            found = [{"package": {"name": n, "version": "1", "ecosystem": "npm"}, "vulnerabilities": [{"id": i}]} for n, i in holes]
+            self.write(d, {"holes.json": json.dumps({"results": [{"source": {"path": "x"}, "packages": found}]})})
+            git("add", "-A", cwd=d)
+            git("commit", "-q", "--allow-empty", "-m", "x", cwd=d)
+        return run("sh", str(FILES / ".starter/check-packages.sh"), str(d / "osv"), *(["HEAD^1"] if since else []), cwd=d)
+
+    def test_only_new_holes_stop_a_change(self):
+        old, new = ("left-pad", "GHSA-old"), ("event-stream", "GHSA-new")
+        r = self.check([old], [old])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 older", r.stdout)
+        r = self.check([old], [old, new])
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("event-stream", r.stdout)
+        self.assertNotIn("left-pad", r.stdout)
+
+    def test_monday_shows_everything(self):
+        self.assertEqual(self.check([], [("left-pad", "GHSA-old")], since=False).returncode, 1)
+        self.assertEqual(self.check([], [], since=False).returncode, 0)
+
+    def test_a_scanner_that_could_not_look_is_red(self):
+        self.assertNotEqual(self.check([], [], code=127).returncode, 0)
 
 
 class RunTests(Case):
     def outcome(self, files):
         d = self.folder()
         self.write(d, files)
-        shutil.copytree(FILES / ".starter", d / ".starter")
+        shutil.copytree(FILES / ".starter", d / ".starter", dirs_exist_ok=True)
         r = run("sh", ".starter/run-tests.sh", cwd=d)
         return r.returncode, r.stdout + r.stderr
 
     def test_nothing_to_test_says_so(self):
         code, out = self.outcome({"a.txt": "x"})
         self.assertEqual(code, 0)
-        self.assertIn("no tests", out)
+        self.assertIn("No tests ran", out)
 
     def test_the_npm_placeholder_is_not_a_test(self):
         code, out = self.outcome({"package.json": '{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}'})
         self.assertEqual(code, 0)
-        self.assertIn("no tests", out)
+        self.assertIn("No tests ran", out)
 
     def test_npm_scripts(self):
-        for name in ["test", "lint", "typecheck"]:
+        for name in ["test", "lint", "typecheck", "check-types", "test:unit"]:
             with self.subTest(name):
                 self.assertNotEqual(self.outcome({"package.json": json.dumps({"scripts": {name: "exit 1"}})})[0], 0)
                 self.assertEqual(self.outcome({"package.json": json.dumps({"scripts": {name: "exit 0"}})})[0], 0)
@@ -290,6 +491,45 @@ class RunTests(Case):
     def test_a_failure_in_a_subfolder_is_red(self):
         self.assertNotEqual(self.outcome({"web/package.json": '{"scripts": {"test": "exit 1"}}', "package.json": '{"scripts": {"test": "exit 0"}}'})[0], 0)
         self.assertNotEqual(self.outcome({"api/requirements.txt": "", "api/test_a.py": "def test_a(): assert False\n"})[0], 0)
+
+    def test_the_project_s_own_install_step_runs(self):
+        made = {"scripts": {"postinstall": "echo module.exports=1 > client.js", "test": "node -e \"require('./client.js')\""}}
+        self.assertEqual(self.outcome({"package.json": json.dumps(made)})[0], 0)
+
+    def test_says_when_types_are_not_checked(self):
+        code, out = self.outcome({"tsconfig.json": "{}", "package.json": '{"scripts": {"test": "exit 0"}}'})
+        self.assertEqual(code, 0)
+        self.assertIn("types aren't checked", out)
+
+    def test_my_own_tests_replace_the_automatic_ones(self):
+        self.assertEqual(self.outcome({".starter/my-tests.sh": "exit 0\n", "package.json": '{"scripts": {"test": "exit 1"}}'})[0], 0)
+        self.assertEqual(self.outcome({".starter/my-tests.sh": "exit 3\n"})[0], 3)
+
+    def test_an_unknown_tool_is_red_and_says_what_to_do(self):
+        for f in ["yarn.lock", "bun.lock"]:
+            code, out = self.outcome({f: "", "package.json": '{"scripts": {"test": "exit 0"}}'})
+            self.assertNotEqual(code, 0)
+            self.assertIn("my-tests.sh", out)
+
+    def test_ordinary_python_projects(self):
+        ok = "def test_a(): assert True\n"
+        needs = "import iniconfig\ndef test_a(): assert iniconfig\n"
+        for name, files in {
+            "packages in a subfolder": {"pyproject.toml": "[tool.x]\n", "tests/test_a.py": ok, "api/requirements.txt": "colorama\n", "api/test_b.py": "import colorama\ndef test_b(): pass\n"},
+            "several top folders": {"pyproject.toml": '[project]\nname = "a"\nversion = "1"\ndependencies = ["iniconfig"]\n', "app/__init__.py": "", "data/x.txt": "", "alembic/__init__.py": "", "tests/test_a.py": needs},
+            "a src folder": {"pyproject.toml": '[project]\nname = "shop"\nversion = "1"\n', "src/shop/__init__.py": "A = 1\n", "tests/test_a.py": "from shop import A\ndef test_a(): assert A\n"},
+            "a test group": {"pyproject.toml": '[project]\nname = "a"\nversion = "1"\n[dependency-groups]\ndev = ["colorama"]\n', "test_a.py": "import colorama\ndef test_a(): pass\n"},
+            "strict types without a file list": {"pyproject.toml": "[tool.mypy]\nstrict = true\n", "test_a.py": "def test_a() -> None:\n    assert True\n"},
+        }.items():
+            with self.subTest(name):
+                code, out = self.outcome(files)
+                self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.outcome({"pyproject.toml": "[tool.mypy]\nstrict = true\n", "a.py": "x: int = 'a'\n"})[0], 0)
+
+    def test_django(self):
+        manage = "import sys\nprint('manage', sys.argv[1])\nsys.exit('broken' in open('shop/tests.py').read())\n"
+        self.assertEqual(self.outcome({"manage.py": manage, "requirements.txt": "", "shop/tests.py": "def test_a(): pass\n"})[0], 0)
+        self.assertNotEqual(self.outcome({"manage.py": manage, "requirements.txt": "", "shop/tests.py": "def test_broken(): pass\n"})[0], 0)
 
     def test_python(self):
         self.assertEqual(self.outcome({"test_a.py": "def test_a(): assert True\n"})[0], 0)
@@ -307,8 +547,9 @@ class ProtectMain(Case):
 
     GOOD = """case "$*" in
   "repo view"*) echo "me/app main" ;;
-  *"/rulesets --jq"*|*"/rulesets?"*) ;;
-  *"rules/branches/main"*) printf 'pull_request\\nrequired_status_checks\\nnon_fast_forward\\ndeletion\\n' ;;
+  *"contents/.github/workflows/checks.yml"*) ;;
+  *"/rulesets --jq"*) ;;
+  *"rules/branches/main"*) printf 'deletion\\nnon_fast_forward\\npull_request\\nrequired_status_checks\\ncheck checks\\npeople 1\\n' ;;
   *) cat > "$OUT" ;;
 esac
 """
@@ -324,10 +565,18 @@ esac
         self.assertIn("non_fast_forward", rules)
         self.assertIn("ON", r.stdout)
 
-    def test_does_not_claim_success_when_github_did_not_keep_a_rule(self):
-        r, _ = self.ask(self.GOOD.replace("required_status_checks\\n", ""))
+    def test_does_not_claim_success_when_github_kept_something_else(self):
+        for gone in ["required_status_checks\\n", "check checks\\n", "people 1\\n"]:
+            with self.subTest(gone):
+                r, _ = self.ask(self.GOOD.replace(gone, "", 1), "1")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("NOT ON", r.stderr)
+                self.assertNotIn("ON:", r.stdout)
+
+    def test_wants_the_checks_on_github_first(self):
+        r, d = self.ask(self.GOOD.replace('checks.yml"*) ;;', 'checks.yml"*) exit 1 ;;'))
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("NOT ON", r.stderr)
+        self.assertFalse((d / "sent").exists())
 
     def test_says_plainly_when_the_plan_does_not_allow_it(self):
         r, _ = self.ask(self.GOOD.replace('cat > "$OUT"', 'echo "Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1'))
@@ -348,6 +597,11 @@ class CodeRules(Case):
             "bad/open.sql": "create policy p on notes for all using (true);\n",
             "bad/firestore.rules": "match /{d=**} { allow read, write: if true; }\n",
             "bad/supabase/migrations/1.sql": "create table notes (id int);\n",
+            "bad/default.sql": "create policy p on notes using (true);\n",
+            "bad/supabase/two.sql": "create table a (id int);\nalter table a enable row level security;\ncreate table if not exists public.b (id int);\n",
+            "bad/plain/firestore.rules": "match /{d=**} { allow read, write; }\n",
+            "good/server.sql": "create policy p on notes for all to service_role using (true);\n",
+            "good/supabase/two.sql": 'create table a (id int);\ncreate table public."b" (id int);\nalter table a enable row level security;\nALTER TABLE public."b" ENABLE ROW LEVEL SECURITY;\n',
             "good/a.ts": "const k = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY; const s = process.env.STRIPE_SECRET_KEY\n",
             "good/ok.sql": "create policy p on notes for select using (true);\ncreate policy q on notes for all using (auth.uid() = owner);\n",
             "good/firestore.rules": "match /{d=**} { allow read, write: if request.auth.uid == d; }\n",
@@ -355,7 +609,7 @@ class CodeRules(Case):
         })
         r = run("semgrep", "scan", "--config", str(FILES / ".starter/code-rules.yml"), "--metrics=off", "--disable-version-check", "--json", "--no-git-ignore", ".", cwd=d)
         found = sorted({x["path"] for x in json.loads(r.stdout)["results"]})
-        self.assertEqual(found, ["bad/a.ts", "bad/b.js", "bad/firestore.rules", "bad/off.sql", "bad/open.sql", "bad/supabase/migrations/1.sql"])
+        self.assertEqual(found, ["bad/a.ts", "bad/b.js", "bad/default.sql", "bad/firestore.rules", "bad/off.sql", "bad/open.sql", "bad/plain/firestore.rules", "bad/supabase/migrations/1.sql", "bad/supabase/two.sql"])
 
 
 class GitHubSetup(Case):

@@ -2,6 +2,8 @@
 # Runs before every commit and stops it if a secret is about to be saved.
 root=$(git rev-parse --show-toplevel) || exit 1
 scanner="$root/.starter/bin/gitleaks"
+# A second working folder (git worktree) uses the scanner in the first one.
+[ -x "$scanner" ] || scanner="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.starter/bin/gitleaks"
 if [ ! -x "$scanner" ]; then
   echo "STOPPED: the secret scanner is missing. Run: sh .starter/install-scanner.sh" >&2
   exit 1

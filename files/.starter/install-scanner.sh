@@ -19,4 +19,8 @@ if [ "${got%% *}" != "$sum" ]; then echo "The download doesn't match the officia
 mkdir -p .starter/bin
 tar -xzf "$tmp/g.tgz" -C .starter/bin gitleaks
 chmod +x .starter/bin/gitleaks .githooks/pre-commit
-git config core.hooksPath .githooks
+# A project with git hooks of its own starts ours from there, so its setting stays as it is.
+if ! sh .starter/is-on.sh >/dev/null; then
+  if [ -n "$(git config core.hooksPath || true)" ]; then sh .starter/is-on.sh >&2 || true; echo "Add this line to it: sh .githooks/pre-commit || exit 1" >&2; exit 1; fi
+  git config core.hooksPath .githooks
+fi

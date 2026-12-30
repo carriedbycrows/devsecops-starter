@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
 
+# A pull request or a push answers for what it adds, so an old problem never blocks new work.
+# The Monday run, and one you start by hand, looks at everything.
 jobs:
   # protect-main.sh asks GitHub to require this job by its name, so keep the name.
   checks:
@@ -26,28 +28,28 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          # A pull request or a push answers for what it adds. Empty means: check everything.
-          before=
+          before= # Empty means: look at everything
           case "$EVENT" in
             pull_request) before=$(git rev-parse HEAD^1) ;;
             push) if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then before=$BEFORE; fi ;;
           esac
           echo "CHANGED_SINCE=$before" >> "$GITHUB_ENV"
       - name: Passwords and keys
-        env:
-          EVENT: ${{ github.event_name }}
         run: |
           sh .starter/install-scanner.sh
-          if [ -n "$CHANGED_SINCE" ]; then history="$CHANGED_SINCE..HEAD"
-          elif [ "$EVENT" = push ]; then history=HEAD
-          else history=--all; fi
-          .starter/bin/gitleaks git --redact --verbose --no-banner --config .gitleaks.toml --log-opts="$history" .
-          # The files as they are now, which also catches a password added while merging.
-          .starter/bin/gitleaks dir --redact --verbose --no-banner --config .gitleaks.toml .
+          look() { .starter/bin/gitleaks "$@" --redact --verbose --no-banner --config .gitleaks.toml .; }
+          if [ -n "$CHANGED_SINCE" ]; then
+            look git --log-opts="$CHANGED_SINCE..HEAD"
+            # The whole change at once, which also shows a password added while merging.
+            look git --log-opts="-m --first-parent $CHANGED_SINCE..HEAD"
+          else
+            look git --log-opts=--all
+            look dir
+          fi
       - name: The alarm still works
         if: ${{ !cancelled() }}
         run: sh .starter/self-test.sh
-      - name: No weakened checks, and tests with the code
+      - name: Nothing switched off, and tests with the code
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: |
           # The main branch's copy is the judge, so a change can't loosen the rule it is judged by.
@@ -60,7 +62,7 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.6.0/osv-scanner_linux_amd64
           echo "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
-          "$RUNNER_TEMP/osv-scanner" scan source --allow-no-lockfiles -r .
+          sh .starter/check-packages.sh "$RUNNER_TEMP/osv-scanner" "$CHANGED_SINCE"
       - name: Install the code scanners
         if: ${{ !cancelled() }}
         run: |
@@ -69,13 +71,25 @@ jobs:
       - name: Unsafe code
         if: ${{ !cancelled() }}
         run: |
-          # Semgrep's own rules are fetched while this runs. A problem that was already there doesn't stop
-          # a new change. Monday's run shows them all.
+          # Semgrep's own rules are fetched while this runs.
           .starter/venv/tools/bin/semgrep scan --config p/default --config .starter/code-rules.yml --metrics=off \
             --error --exclude .starter ${CHANGED_SINCE:+--baseline-commit "$CHANGED_SINCE"} .
       - name: Unsafe GitHub setup
         if: ${{ !cancelled() }}
-        run: .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium .github
+        run: |
+          if [ -n "$CHANGED_SINCE" ] && git diff --quiet --diff-filter=d "$CHANGED_SINCE" HEAD -- .github; then
+            echo "Nothing in .github changed."
+          elif [ -n "$CHANGED_SINCE" ]; then
+            git diff -z --name-only --diff-filter=d "$CHANGED_SINCE" HEAD -- '.github/workflows/*.yml' '.github/workflows/*.yaml' '.github/actions' .github/dependabot.yml |
+              xargs -0 -r .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium
+          else
+            .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium .github
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() && hashFiles('.nvmrc') != '' }}
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: The project's own tests, lint and type checks
         if: ${{ !cancelled() }}
         run: sh .starter/run-tests.sh

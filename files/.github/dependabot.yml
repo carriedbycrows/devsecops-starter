@@ -4,11 +4,12 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+  # The top folder and the folders right below it. Add deeper ones yourself.
   - package-ecosystem: npm
-    directory: /
+    directories: ["/", "/*"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
   - package-ecosystem: pip
-    directories: [/, /.starter] # .starter/tools.txt holds the code scanners
+    directories: ["/", "/*", "/.starter"] # .starter/tools.txt holds the code scanners
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }

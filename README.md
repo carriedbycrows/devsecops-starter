@@ -2,7 +2,7 @@
 
 A small set of checks for people who build with Claude Code and don't read code. It stops common mistakes. It's an early version and comes without any guarantee, so try it in a new project first.
 
-**Use:** download [devsecops-starter.zip](https://github.com/carriedbycrows/devsecops-starter/releases/latest/download/devsecops-starter.zip), put it in an empty project, open it in Claude Code and say: "Unzip devsecops-starter.zip here. Then run exactly this command on its own, with nothing added: `sh starter/setup.sh .` When it finishes, tell me in three short, plain sentences what it added." Afterwards, delete `starter/` and the zip before your first commit. If your browser unzipped the download by itself, put the `starter` folder in the project instead and leave out the first sentence.
+**Use:** download [devsecops-starter.zip](https://github.com/carriedbycrows/devsecops-starter/raw/main/devsecops-starter.zip), put it in an empty project, open it in Claude Code and say: "Unzip devsecops-starter.zip here. Then run exactly this command on its own, with nothing added: `sh starter/setup.sh .` When it finishes, tell me in three short, plain sentences what it added." Afterwards, delete `starter/` and the zip before your first commit. If your browser unzipped the download by itself, put the `starter` folder in the project instead and leave out the first sentence.
 
 **You need first:** a Mac or Linux computer, Git and Claude Code. For the checks on GitHub, also a GitHub account.
 

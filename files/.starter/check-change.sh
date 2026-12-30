@@ -4,14 +4,16 @@
 #
 # A real need gets through with its reason in writing, where whoever merges can see it:
 # - for one line: "reason: why" at the end of that line
+# - for code without a test: a line in a commit message, "No-test: why"
 # - for anything else: a line in a commit message, "Check-exception: why"
+# With CODE_NEEDS_A_TEST=no, code without a test is a warning.
 set -eu
 before=$1
 after=$2
 g() { git -c core.quotePath=false "$@"; }
 pick() { grep -E -- "$1" || :; }
 drop() { grep -vE -- "$1" || :; }
-changed_lines() { # "file: line" for every new line (+), or for new and removed lines (+-)
+changed_lines() { # "file: line" for every new line (+), every removed one (-), or both (+-)
   signs=$1; shift
   g diff --no-color --no-ext-diff --no-renames -U0 "$before" "$after" "$@" | awk -v signs="$signs" '
     /^diff --git / { header = 1 }
@@ -35,8 +37,10 @@ test='(^|/)([Tt]ests?|__tests__|specs?|e2e|cypress|[^/]*\.Tests)/|(^|/)(test_[^/
 no_test_needed='\.config\.[a-z]+$|\.d\.ts$|(^|/)(migrations|alembic/versions)/|^\.(starter|claude|githooks|github)/'
 status=$(g diff --name-status --find-renames "$before" "$after")
 
-# 1. New lines that switch a check off. The three files left out name these words themselves.
-added=$(changed_lines + | drop '^([^:]*\.md|\.starter/(check-change|self-test)\.sh|\.claude/hooks/guard\.sh): ')
+# 1. New lines that switch a check off. The three scripts left out name these words themselves, and so may a text.
+added=$(changed_lines + | drop '^(\.starter/(check-change|self-test)\.sh|\.claude/hooks/guard\.sh): ')
+texts=$(printf '%s\n' "$added" | pick '^[^:]*\.md: ' | drop '^\.starter/')
+added=$(printf '%s\n' "$added" | drop '^[^:]*\.md: ')
 skips='(^|[^A-Za-z0-9_])((it|test|describe|context|suite)(\.[a-z]+)*\.(skip|only|todo|fixme)|x(it|describe|test)\(|f(it|describe)\(["'"'"'`]|this\.skip\(|self\.skipTest|t\.Skip|pytest\.(mark\.)?(skip|xfail)|unittest\.(skip|expectedFailure))'
 in_tests=$(printf '%s\n' "$added" | awk -F': ' '{ print $1 }' | sort -u | pick "$code" | pick "$test")
 weak=$(
@@ -44,6 +48,7 @@ weak=$(
     if printf '%s\n' "$in_tests" | grep -qxF -- "${line%%: *}"; then printf '%s\n' "$line"; fi
   done
   printf '%s\n' "$added" | pick 'gitleaks:allow|nosemgrep|zizmor: *ignore|--no-verify|passWithNoTests'
+  printf '%s\n' "$texts" | pick 'gitleaks:allow'
   printf '%s\n' "$added" | pick '^(\.github/|\.githooks/|([^:]*/)?package\.json)[^:]*: .*(continue-on-error: *true|\|\| *(true|:|exit 0)([^A-Za-z]|$))'
 )
 excused=$(printf '%s\n' "$weak" | pick 'reason: *[^ ]')
@@ -54,14 +59,19 @@ weak=$(printf '%s\n' "$weak" | drop 'reason: *[^ ]' | pick .)
 # 2. Changes to the checks themselves. New versions of the pinned tools, as Dependabot suggests them, are fine.
 if g cat-file -e "$before:.starter/check-change.sh" 2>/dev/null; then
   edited=$(printf '%s\n' "$status" | awk -F'\t' '{ for (i = 2; i <= NF; i++) print $i }' | sort -u |
-    pick '^(\.starter/|\.githooks/|\.claude/(settings\.json|hooks/)|\.github/workflows/checks\.yml$|\.gitleaks\.toml$|\.semgrepignore$)' |
+    pick '^(\.starter/|\.githooks/|\.claude/(settings\.json|hooks/)|\.github/workflows/(checks|safety-net)\.yml$|\.gitleaks\.toml$|\.(gitleaks|semgrep)ignore$|(\.github/)?zizmor\.ya?ml$)|(^|/)osv-scanner\.toml$' |
     while IFS= read -r file; do
       lines=$(changed_lines +- -- "$file")
-      rest=$(printf '%s\n' "$lines" | drop '^\.github/workflows/checks\.yml: *(- )?uses: [^ ]+@[0-9a-f]{40}( #.*)?$' | drop '^\.starter/tools\.txt: ')
+      rest=$(printf '%s\n' "$lines" | drop '^\.github/workflows/(checks|safety-net)\.yml: *(- )?uses: [^ ]+@[0-9a-f]{40}( #.*)?$' | drop '^\.starter/tools\.txt: ')
       if [ -z "$lines" ] || [ -n "$rest" ]; then printf '%s\n' "$file"; fi
     done)
-  [ -z "$edited" ] || problem "These files are the checks themselves:" "$edited"
+  [ -z "$edited" ] || problem "These files are the checks themselves, or tell them what to skip:" "$edited"
 fi
+line='# Security starter$' # what the setup adds to a project's own git hook
+unhooked=$(changed_lines - | pick "$line")
+if [ -n "$unhooked" ] && [ -z "$(changed_lines + | pick "$line")" ]; then problem "Your own git hook no longer starts the password check:" "$unhooked"; fi
+workflows=$(printf '%s\n' "$status" | awk -F'\t' '$1 == "D" { print $2 }' | pick '^\.github/workflows/' | drop '/(checks|safety-net)\.yml$')
+[ -z "$workflows" ] || note "These GitHub workflows were deleted. Did they check something?" "$workflows"
 printf '%s\n' "$status" | awk -F'\t' '$1 ~ /^M/ { print $2 }' | pick '(^|/)package\.json$' | {
   while IFS= read -r file; do
     for side in "$before" "$after"; do
@@ -92,18 +102,30 @@ done)
 touched=$(printf '%s\n' "$status" | awk -F'\t' '$1 !~ /^D/ && $1 != "R100" { print $NF }')
 new_code=$(printf '%s\n' "$touched" | pick "$code" | drop "$test" | drop "$no_test_needed")
 new_tests=$(printf '%s\n' "$touched" | pick "$code" | pick "$test"; printf '%s\n' "$added" | pick '\.rs: *#\[(tokio::)?test\]')
-if [ -n "$new_code" ] && [ -z "$new_tests" ]; then problem "This code changed, but no test did:" "$new_code"; fi
+untested=
+if [ -n "$new_code" ] && [ -z "$new_tests" ]; then untested=$(printf '%s\n' "$new_code" | sed 's/^/- /'); fi
 
+red=no
+judge() { # judge <what is wrong> <the word that excuses it, in a commit message>
+  reason=$(g log --format=%B "$before..$after" | sed -nE "s/^$2: *([^ ].*)\$/\1/p" | head -n 1)
+  if [ -n "$reason" ]; then
+    printf '::warning::%s This was let through on purpose. The reason given: %s\n' "$1" "$reason"
+  else
+    echo "::error::$1 The lines above say where. If it's on purpose, add a line to a commit message: $2: the reason"
+    red=yes
+  fi
+}
 if [ -n "$notes" ]; then
   printf '%s\n' "$notes"
   echo "::warning::Look at this change before you merge it. The lines above say why."
 fi
-[ -n "$problems" ] || exit 0
-printf '%s\n' "$problems"
-reason=$(g log --format=%B "$before..$after" | sed -nE 's/^Check-exception: *([^ ].*)$/\1/p' | head -n 1)
-if [ -n "$reason" ]; then
-  printf '::warning::The problems above were let through on purpose. The reason given: %s\n' "$reason"
-  exit 0
+if [ -n "$problems" ]; then
+  printf '%s\n' "$problems"
+  judge "This change weakens the safety net." Check-exception
 fi
-echo "::error::This change weakens the safety net. The lines above say how. If it's on purpose, add a line to a commit message: Check-exception: the reason"
-exit 1
+if [ -n "$untested" ]; then
+  printf '\nThis code changed, but no test did:\n%s\n' "$untested"
+  if [ "${CODE_NEEDS_A_TEST:-yes}" = no ]; then echo "::warning::This code changed without a test."
+  else judge "This code changed without a test." No-test; fi
+fi
+[ "$red" = no ]

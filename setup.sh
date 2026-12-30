@@ -53,25 +53,9 @@ EOF
 if [ -f .claude/settings.json ]; then
   add_limits read 2>/dev/null || stop "The starter adds Claude's limits to your .claude/settings.json. That needs Python 3, and the file must be plain JSON without comments."
 fi
-hook=
-if git rev-parse --git-dir >/dev/null 2>&1; then
-  setting=$(git config core.hooksPath || true)
-  case "$setting" in
-    "")
-      for own in "$(git rev-parse --git-path hooks)"/*; do
-        case "$own" in *.sample) continue ;; esac
-        if [ -f "$own" ] && [ -x "$own" ]; then hook=$(git rev-parse --git-path hooks)/pre-commit; fi
-      done ;;
-    .husky/_ | .husky) hook=.husky/pre-commit ;;
-    /* | "~"*) stop "Git uses hooks from outside this project ($setting), and the starter would switch them off here." ;;
-    *) hook=$setting/pre-commit ;;
-  esac
-fi
-if [ -n "$hook" ]; then
-  [ "$with_mine" = yes ] || stop "This project already uses git hooks of its own, and the starter would switch them off. To let both run, add --with-my-hooks to the setup command. It adds one line to $hook."
-  if [ -f "$hook" ] && head -n 1 "$hook" | grep '^#!' | grep -Evq '(/| )(sh|bash|zsh|dash)( |$)'; then
-    stop "$hook isn't a shell script, so the starter can't add its line."
-  fi
+hook=$(sh "$here/files/.starter/own-hook.sh") || { echo "Nothing was added to the project." >&2; exit 1; }
+if [ -n "$hook" ] && [ "$with_mine" = no ]; then
+  stop "This project already uses git hooks of its own, and the starter would switch them off. To let both run, add --with-my-hooks to the setup command. It adds one line to $hook."
 fi
 
 # --- Then add
@@ -90,22 +74,10 @@ fi
   cp "$here/files/$f" "$f"
 done
 cp "$here/README.md" .starter/README.md
-if [ -n "$hook" ]; then
-  [ -f "$hook" ] || printf '#!/bin/sh\n' >"$hook"
-  # First in line, right after a "#!" line if there is one.
-  added=$(awk '
-    BEGIN { line = "sh \"$(git rev-parse --show-toplevel)/.githooks/pre-commit\" || exit 1 # Security starter" }
-    NR == 1 && !/^#!/ { print line }
-    { print }
-    NR == 1 && /^#!/ { print line }' "$hook")
-  printf '%s\n' "$added" >"$hook"
-  chmod +x "$hook"
-  echo "Added one line to your own $hook, so the password check runs first."
-fi
 touch .gitignore
 if [ -s .gitignore ] && [ -n "$(tail -c 1 .gitignore)" ]; then echo >> .gitignore; fi
 for line in '.env' '.env.*' '!.env.example' '.starter/bin/' '.starter/venv/'; do
   grep -qxF -- "$line" .gitignore || echo "$line" >> .gitignore
 done
-sh .starter/install-scanner.sh
+sh .starter/install-scanner.sh ${hook:+--with-my-hooks}
 sh .starter/self-test.sh

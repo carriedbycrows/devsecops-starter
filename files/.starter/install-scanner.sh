@@ -1,5 +1,6 @@
 #!/bin/sh
 # Downloads gitleaks 8.30.1, checks it is the official file, and turns the check on.
+# --with-my-hooks: for a computer or project with git hooks of its own. Adds one line to the pre-commit hook, so both run.
 set -eu
 cd "$(dirname "$0")/.."
 if [ -n "$(git rev-parse --show-prefix)" ]; then echo "These files must be in the project's top folder: $(git rev-parse --show-toplevel)" >&2; exit 1; fi
@@ -19,8 +20,21 @@ if [ "${got%% *}" != "$sum" ]; then echo "The download doesn't match the officia
 mkdir -p .starter/bin
 tar -xzf "$tmp/g.tgz" -C .starter/bin gitleaks
 chmod +x .starter/bin/gitleaks .githooks/pre-commit
-# A project with git hooks of its own starts ours from there, so its setting stays as it is.
-if ! sh .starter/is-on.sh >/dev/null; then
-  if [ -n "$(git config core.hooksPath || true)" ]; then sh .starter/is-on.sh >&2 || true; echo "Add this line to it: sh .githooks/pre-commit || exit 1" >&2; exit 1; fi
-  git config core.hooksPath .githooks
+sh .starter/is-on.sh >/dev/null && exit 0
+hook=$(sh .starter/own-hook.sh)
+if [ -z "$hook" ]; then git config core.hooksPath .githooks; exit 0; fi
+if [ "${1:-}" != --with-my-hooks ]; then
+  echo "NOT ON: Git already runs hooks of your own, and this would switch them off. To let both run: sh .starter/install-scanner.sh --with-my-hooks" >&2
+  echo "It adds one line to $hook." >&2
+  exit 1
 fi
+[ -f "$hook" ] || printf '#!/bin/sh\n' >"$hook"
+# First in line, right after a "#!" line if there is one.
+added=$(awk '
+  BEGIN { line = "sh \"$(git rev-parse --show-toplevel)/.githooks/pre-commit\" || exit 1 # Security starter" }
+  NR == 1 && !/^#!/ { print line }
+  { print }
+  NR == 1 && /^#!/ { print line }' "$hook")
+printf '%s\n' "$added" >"$hook"
+chmod +x "$hook"
+echo "Added one line to your own $hook, so the password check runs first."

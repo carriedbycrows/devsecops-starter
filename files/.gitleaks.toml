@@ -8,14 +8,14 @@ useDefault = true
 [[rules]]
 id = "plain-password"
 description = "A password written straight into the code"
-regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*["'`]([^"'`\s]{6,})["'`]'''
+regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*\\?["'`]([^"'`\s]{6,}?)\\?["'`]'''
 secretGroup = 1
 keywords = ["password", "passwd", "pwd", "passphrase"]
 
 [[rules]]
 id = "plain-secret"
 description = "A secret or short-named password written straight into the code"
-regex = '''(?i)\b(?:[a-z0-9_]*secret(?:_?key)?|(?:[a-z0-9]+_)?pass)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*["'`]([^"'`\s]{8,})["'`]'''
+regex = '''(?i)\b(?:[a-z0-9_]*secret(?:_?key)?|(?:[a-z0-9]+_)?pass)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*\\?["'`]([^"'`\s]{8,}?)\\?["'`]'''
 secretGroup = 1
 keywords = ["secret", "pass"]
 # Without a digit it is almost always a name or a label.
@@ -41,6 +41,40 @@ secretGroup = 1
 keywords = ["password", "passwd", "pwd", "passphrase"]
 
 [[rules]]
+id = "secret-as-fallback"
+description = "A secret used when the real setting is missing"
+regex = '''(?i)(?:secret[a-z0-9_]*["'\])]*\s*(?:\|\||\?\?|\bor\b)|get(?:env)?\(\s*["'][a-z0-9_]*secret[a-z0-9_]*["']\s*,)\s*["'`]([^"'`\s]{8,})["'`]'''
+secretGroup = 1
+keywords = ["secret"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-as-shell-default"
+description = "A password after :- in a settings file or script"
+regex = '''(?i)\$\{[a-z0-9_]*(?:password|passwd|pwd|passphrase|secret)[a-z0-9_]*:?[-=]([^}\s"']{6,})\}'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase", "secret"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-in-connection-string"
+description = "A password inside a database's connection text, such as Server=...;Password=...;"
+regex = '''(?i)=[^;"'=]*;\s*(?:password|pwd)\s*=\s*([^;"'\s(){}$<%]{6,})[;"']'''
+secretGroup = 1
+keywords = ["password", "pwd"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-in-sql"
+description = "A database user's password written into a file"
+regex = '''(?i)(?:\b(?:create|alter)\s+(?:user|role)\b[^;]*?\bpassword|\bidentified\s+(?:with\s+\S+\s+)?by)\s+'([^'\s]{6,})[']'''
+secretGroup = 1
+keywords = ["password", "identified"]
+
+[[rules]]
 id = "password-in-settings-file"
 description = "A password without quotes in a settings file or script"
 path = '''(?i)\.(ya?ml|ini|cfg|conf|properties|toml|sh|bash|zsh|env[^/]*)$|(^|/)Dockerfile[^/]*$'''
@@ -53,7 +87,7 @@ regexes = ['''^[\p{L}_-]+$''']
 
 # Harmless text next to the word "password".
 [[allowlists]]
-targetRules = ["plain-password", "plain-secret", "password-in-address", "password-as-fallback", "password-in-settings-file"]
+targetRules = ["plain-password", "plain-secret", "password-in-address", "password-as-fallback", "password-in-sql", "password-in-settings-file"]
 regexes = [
   '''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''', # "${DB_PASSWORD}" only points at a setting
   '''(?i)^(required|invalid|incorrect|missing|optional|hidden|visible|disabled|undefined|string|pass)[.!:*]?$''',

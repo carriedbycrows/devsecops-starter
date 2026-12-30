@@ -9,6 +9,6 @@ hook=$(git rev-parse --git-path hooks)/pre-commit
 [ -x "$hook" ] || off "Git doesn't run it."
 case "$hook" in
   .githooks/pre-commit | */.githooks/pre-commit) exit 0 ;;
-  .husky/_/pre-commit | */.husky/_/pre-commit) hook=.husky/pre-commit ;; # Husky's own starts this one
+  .husky/_/pre-commit | */.husky/_/pre-commit) hook=${hook%/_/pre-commit}/pre-commit ;; # Husky's own starts this one
 esac
 grep -v '^ *#' "$hook" 2>/dev/null | grep -q '\.githooks/pre-commit' || off "the project's own hook, $hook, doesn't start it."

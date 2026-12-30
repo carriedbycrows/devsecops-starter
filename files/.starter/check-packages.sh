@@ -2,7 +2,8 @@
 # Looks for packages with known security holes. Usage: check-packages.sh <osv-scanner> [before]
 # With <before>, only holes that the change adds are a problem. Without it, every hole is.
 #
-# To accept a risk you know about, add this to osv-scanner.toml in the project's top folder:
+# To accept a risk you know about, add this to osv-scanner.toml in the project's top folder,
+# and put the line "Check-exception: why" in the commit message:
 #   [[IgnoredVulns]]
 #   id = "GHSA-..."
 #   ignoreUntil = 2027-03-01
@@ -32,19 +33,21 @@ python3 - "$work/then.json" "$work/now.json" <<'EOF'
 import json, sys
 
 def holes(path):
-    found = set()
+    found = {}
     for result in json.load(open(path)).get("results") or []:
         for p in result.get("packages") or []:
             for hole in p.get("vulnerabilities") or []:
-                found.add((p["package"]["name"], p["package"]["version"], hole["id"]))
+                found[p["package"]["name"], hole["id"]] = p["package"]["version"]
     return found
 
+# A newer version of a package that still has the same hole is not a new problem.
 old, now = holes(sys.argv[1]), holes(sys.argv[2])
-if now & old:
-    print(f"{len(now & old)} older security holes were already there. Monday's run lists them.")
-for name, version, hole in sorted(now - old):
-    print(f"- {name} {version}: https://osv.dev/{hole}")
-if now - old:
+new = sorted(now.keys() - old.keys())
+if len(new) < len(now):
+    print(f"{len(now) - len(new)} older security holes were already there. Monday's run lists them.")
+for name, hole in new:
+    print(f"- {name} {now[name, hole]}: https://osv.dev/{hole}")
+if new:
     print("::error::Packages with known security holes. Ask Claude to move each one listed above to a safe version.")
     sys.exit(1)
 EOF

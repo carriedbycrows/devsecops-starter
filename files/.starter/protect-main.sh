@@ -12,7 +12,7 @@ found=$(gh repo view --json nameWithOwner,defaultBranchRef --jq '.nameWithOwner 
 repo=${found% *}
 branch=${found#* }
 # Without the checks on the main branch, every change would wait for an answer that never comes.
-gh api "repos/$repo/contents/.github/workflows/checks.yml?ref=$branch" --jq .name >/dev/null || stop "send the starter's files to $branch on GitHub first."
+gh api "repos/$repo/contents/.github/workflows/safety-net.yml?ref=$branch" --jq .name >/dev/null || stop "send the starter's files to $branch on GitHub first."
 # With a list of who owns the safety files, one of them must approve changes to those.
 owners=false
 if [ -f .github/CODEOWNERS ] && [ "$people" -gt 0 ]; then owners=true; fi
@@ -22,7 +22,7 @@ trap 'rm -f "$answer"' EXIT
 
 old=$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id" 2>"$answer") || old=
 if [ -n "$old" ]; then method=PUT; address="repos/$repo/rulesets/$old"; else method=POST; address="repos/$repo/rulesets"; fi
-# 15368 is GitHub Actions itself, so nothing else can report a green "checks".
+# 15368 is GitHub Actions itself, so nothing else can report a green check.
 if ! gh api -X "$method" "$address" --input - >"$answer" 2>&1 <<EOF
 {
   "name": "$name",
@@ -40,7 +40,9 @@ if ! gh api -X "$method" "$address" --input - >"$answer" 2>&1 <<EOF
       "required_review_thread_resolution": false } },
     { "type": "required_status_checks", "parameters": {
       "strict_required_status_checks_policy": false,
-      "required_status_checks": [{ "context": "checks", "integration_id": 15368 }] } }
+      "required_status_checks": [
+        { "context": "checks", "integration_id": 15368 },
+        { "context": "safety-net", "integration_id": 15368 }] } }
   ]
 }
 EOF
@@ -55,7 +57,7 @@ fi
 kept=$(gh api "repos/$repo/rules/branches/$branch" --jq '.[] | .type,
   (.parameters.required_status_checks[]? | "check " + .context),
   (.parameters.required_approving_review_count? | values | "people " + tostring)') || stop "GitHub didn't say which rules it kept."
-for rule in deletion non_fast_forward pull_request required_status_checks "check checks" "people $people"; do
+for rule in deletion non_fast_forward pull_request required_status_checks "check checks" "check safety-net" "people $people"; do
   printf '%s\n' "$kept" | grep -qxF "$rule" || stop "GitHub didn't keep this rule: $rule"
 done
 echo "ON: GitHub now refuses changes to $branch in $repo until the checks are green. People who must approve: $people."

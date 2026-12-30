@@ -16,7 +16,7 @@ rules:
     message: >-
       This table is created without row level security in the same file, so in Supabase anyone with the public key
       may be able to read and change it. Turn row level security on, and say who may see which rows.
-    pattern-regex: (?is)create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w++)"?(?!\s*\.)(?!.*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?public"?\s*\.\s*)?"?\1"?\s+enable\s+row\s+level\s+security)
+    pattern-regex: (?ims)(?:^|;)[ \t]*create\s+table\s+(?:if\s+not\s+exists\s+)?+(?:"?public"?\s*\.\s*)?+"?(\w++)"?(?!\s*\.)(?!.*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?public"?\s*\.\s*)?"?\1"?\s+enable\s+row\s+level\s+security)
     paths:
       include: ["**/supabase/**/*.sql"]
 

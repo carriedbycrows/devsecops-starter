@@ -14,7 +14,7 @@ Check each point and show your evidence (a file and line, or a command and its r
 4. Is anything a user types used without being checked first?
 5. Is there a password, key or personal detail in the code or the logs?
 6. Is there a new package? Is the name spelled right, and is it really needed?
-7. Did the change touch `.claude/`, `.githooks/`, `.github/`, `.starter/` or `.gitleaks.toml`, or does a commit message say `Check-exception:`? Say so clearly, and whether the reason holds.
+7. Did the change touch `.claude/`, `.githooks/`, `.github/`, `.starter/` or a file that tells a scanner what to skip, or does a commit message say `Check-exception:` or `No-test:`? Say so clearly, and whether the reason holds.
 8. What happens when something it depends on is slow, down or answers with an error?
 
 End with PASS or FAIL, then two or three sentences for someone who doesn't read code. Say what you could not check.

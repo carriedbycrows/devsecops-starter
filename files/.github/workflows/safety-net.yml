@@ -1,0 +1,32 @@
+name: Safety net
+
+# Looks at what a pull request does to the checks and the tests. Apart from checks.yml for one reason:
+# GitHub takes this file and the judge from the main branch, so a pull request can't edit away its own red mark.
+# "pull_request_target" is unsafe for running code from a stranger. This only reads the change as text.
+on: pull_request_target # zizmor: ignore[dangerous-triggers] reason: it reads the change and runs nothing from it
+
+permissions:
+  contents: read
+
+jobs:
+  # protect-main.sh asks GitHub to require this job by its name, so keep the name.
+  safety-net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CODE_NEEDS_A_TEST: yes # "no" makes code without a test a warning instead of red
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Nothing switched off, and tests with the code
+        env:
+          TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          key=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=AUTHORIZATION: basic $key" fetch --quiet origin "refs/pull/$NUMBER/head"
+          sh .starter/check-change.sh "$(git merge-base "$BASE" "$HEAD")" "$HEAD"

@@ -22,6 +22,11 @@
       "Edit(/.github/**)",
       "Edit(/.starter/**)",
       "Edit(/.gitleaks.toml)",
+      "Edit(/.gitleaksignore)",
+      "Edit(/.semgrepignore)",
+      "Edit(**/osv-scanner.toml)",
+      "Edit(/zizmor.yml)",
+      "Edit(/.husky/pre-commit)",
       "Bash(git reset --hard *)",
       "Bash(git clean *)"
     ]

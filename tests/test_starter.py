@@ -100,7 +100,7 @@ class Setup(Installed):
         return git("commit", "-qm", "bad", cwd=d, ok=None).returncode != 0
 
     def test_works_next_to_a_team_s_own_hooks(self):
-        for where, setting in [(".husky/pre-commit", ".husky/_"), ("hooks/pre-commit", "hooks"), (".git/hooks/pre-commit", None)]:
+        for where, setting in [(".husky/pre-commit", ".husky/_"), ("web/.husky/pre-commit", "web/.husky/_"), ("hooks/pre-commit", "hooks"), (".git/hooks/pre-commit", None)]:
             with self.subTest(where):
                 d = self.folder()
                 git("init", "-q", cwd=d)
@@ -108,9 +108,9 @@ class Setup(Installed):
                 (d / where).chmod(0o755)
                 if setting:
                     git("config", "core.hooksPath", setting, cwd=d)
-                if setting == ".husky/_":  # what Husky itself puts there
-                    self.write(d, {".husky/_/pre-commit": '#!/bin/sh\nsh -e "$(dirname "$0")/../pre-commit"\n'})
-                    (d / ".husky/_/pre-commit").chmod(0o755)
+                if where.endswith(".husky/pre-commit"):  # what Husky itself puts there
+                    self.write(d, {f"{setting}/pre-commit": '#!/bin/sh\nsh -e "$(dirname "$0")/../pre-commit"\n'})
+                    (d / setting / "pre-commit").chmod(0o755)
                 r = run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=False)
                 self.assertIn("--with-my-hooks", r.stderr)
                 self.assertFalse((d / ".starter").exists())
@@ -123,6 +123,20 @@ class Setup(Installed):
                 self.assertTrue((d / "ran").exists(), "their own hook still runs")
                 run("sh", ".starter/install-scanner.sh", cwd=d, ok=True)
                 self.assertEqual(git("config", "core.hooksPath", cwd=d, ok=None).stdout.strip(), setting or "")
+
+    def test_a_new_computer_keeps_its_own_hooks_too(self):
+        two = self.folder() / "copy"
+        git("clone", "-q", str(self.project), str(two), cwd=self.project)
+        self.write(two, {".git/hooks/pre-commit": "#!/bin/sh\ntouch ran\n"})  # as "pre-commit install" does
+        (two / ".git/hooks/pre-commit").chmod(0o755)
+        r = run("sh", ".starter/install-scanner.sh", cwd=two, ok=False)
+        self.assertIn("--with-my-hooks", r.stderr)
+        self.assertEqual(git("config", "core.hooksPath", cwd=two, ok=None).stdout, "")
+        run("sh", ".starter/install-scanner.sh", "--with-my-hooks", cwd=two, ok=True)
+        self.assertTrue(self.leak(two))
+        git("rm", "-q", "--cached", "bad.py", cwd=two)
+        git("commit", "-q", "--allow-empty", "-m", "ok", cwd=two)
+        self.assertTrue((two / "ran").exists())
 
     def test_works_in_a_second_working_folder(self):
         d = self.folder()
@@ -208,6 +222,14 @@ class Passwords(Installed):
             (f'{{ user: "app", pass: "{FAKE}x" }}', "a.js"),
             ('JWT_SECRET = "mysuper' + 'secret123"', "a.py"),
             ('client_secret: "s3cr3t' + 'value99"', "a.js"),
+            (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:-{FAKE}x}}", "a.yml"),
+            (f'export DB_{PW.upper()}="${{DB_{PW.upper()}:-{FAKE}x}}"', "a.sh"),
+            ('const s = process.env.JWT_SECRET || "s3cr3t' + 'value99"', "a.js"),
+            ('s = os.environ.get("SECRET_KEY", "s3cr3t' + 'value99")', "a.py"),
+            (f'"Default": "Server=db.example.com;User Id=app;{PW.title()}={FAKE}x;"', "a.json"),
+            (f"create user app with {PW} '{FAKE}x';", "a.sql"),
+            (f"CREATE USER 'app'@'%' IDENTIFIED BY '{FAKE}x';", "a.sql"),
+            (f'"source": ["{PW} = \\"{FAKE}x\\"\\n"]', "a.ipynb"),
         ]
         for text, name in cases:
             with self.subTest(text):
@@ -242,6 +264,13 @@ class Passwords(Installed):
             (f'{{"{PW}": "test{PW[:4]}"}}', "tests/a.py"),
             (f'{PW} = "example123"', "src/login.test.ts"),
             ('secret = "my-secret-name"', "a.py"),
+            (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:-postgres}}", "a.yml"),
+            (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:?set this first}}", "a.yml"),
+            ('const s = process.env.JWT_SECRET || ""', "a.js"),
+            ('const s = config.secretName || "my-secret-name"', "a.js"),
+            (f"a=1;{PW}=getValue(form1);", "a.js"),
+            (f"alter table users add column {PW} text default 'x';", "a.sql"),
+            (f'"source": ["errors.{PW} = \\"required\\"\\n"]', "a.ipynb"),
             ("PASS: normal code goes through", "a.txt"),
         ]
         for text, name in cases:
@@ -269,6 +298,8 @@ class Guard(Installed):
             "sed -i 's|v4|v5|' .github/workflows/checks.yml", "sed -i 's/a/b/;s/c/d/' .github/workflows/checks.yml",
             "cd .githooks && rm pre-commit", "cd .github/workflows && sed -i 's/a/b/' checks.yml", "find .githooks -delete",
             "find .starter -name '*.sh' -exec rm {} +", "git push origin '+main'", 'git push origin "+main"',
+            "echo 'a.py:plain:1' >> .gitleaksignore", "printf x > osv-scanner.toml", "echo x > web/osv-scanner.toml", "rm zizmor.yml",
+            "HUSKY=0 git commit -m x", "sed -i '1d' .husky/pre-commit",
             "touch .env && cat .env", "ls .env; source .env", "node --env-file=.env a.js && cat .env",
         ]:
             with self.subTest(c):
@@ -291,7 +322,7 @@ class Guard(Installed):
             "git commit -m x\ngit log -n 3", "grep -r --exclude='.env*' KEY .", "cat .env.example",
             "sh .starter/self-test.sh", "sh .starter/protect-main.sh 1", "cat .github/workflows/checks.yml",
             "git add .github .claude", 'git commit -m "rm the old .github file"', "ls -la .claude > /tmp/list.txt",
-            "rm -rf build && ls .starter", "git diff .githooks",
+            "rm -rf build && ls .starter", "git diff .githooks", "cat .gitleaksignore osv-scanner.toml", "cat .husky/pre-commit",
             "git push --force-with-lease", "cp .env.sample .env", "git rm --cached .env", 'gh pr create --title "x" --body "Explains .env"',
             "find .github -name '*.yml'", "cd .github && ls", "sed -i 's|a|b|' src/app.ts",
             "node --env-file=.env app.js", "docker compose --env-file .env up", "ls -la .env", "touch .env", "test -f .env && echo yes",
@@ -308,9 +339,10 @@ class CheckChange(Case):
     BEFORE = {
         "app.py": "x = 1\n", "tests/test_app.py": "def test_x():\n    assert True\n", "README.md": "hi\n",
         "package.json": '{"scripts": {"test": "jest", "lint": "eslint .", "build": "x"}}\n',
+        ".github/workflows/own.yml": "on: push\n", ".husky/pre-commit": "sh .githooks/pre-commit || exit 1 # Security starter\nnpm test\n",
     }
 
-    def judge(self, files, message="change", delete=(), rename=None, installed=True):
+    def judge(self, files, message="change", delete=(), rename=None, installed=True, env=None):
         d = self.folder()
         git("init", "-q", cwd=d)
         self.write(d, self.BEFORE)
@@ -326,7 +358,7 @@ class CheckChange(Case):
             (d / rename[0]).rename(d / rename[1])
         git("add", "-A", cwd=d)
         git("commit", "-qm", message, cwd=d)
-        return run("sh", str(FILES / ".starter/check-change.sh"), "HEAD^1", "HEAD", cwd=d)
+        return run("sh", str(FILES / ".starter/check-change.sh"), "HEAD^1", "HEAD", cwd=d, env=env)
 
     def check(self, want, *args, says=None, **kw):
         r = self.judge(*args, **kw)
@@ -394,6 +426,14 @@ class CheckChange(Case):
             ("the password rules emptied", {".gitleaks.toml": "\n"}, []),
             ("the password check emptied", {".githooks/pre-commit": "exit 0\n"}, []),
             ("code hidden from the code scan", {".semgrepignore": "src/\n"}, []),
+            ("a password hidden from the password scan", {".gitleaksignore": "a.py:plain-password:1\n"}, []),
+            ("a hole hidden from the package scan", {"osv-scanner.toml": "[[IgnoredVulns]]\n"}, []),
+            ("the same in a subfolder", {"web/osv-scanner.toml": "[[IgnoredVulns]]\n"}, []),
+            ("rules off for the GitHub scan", {".github/zizmor.yml": "rules:\n"}, []),
+            ("the same in the top folder", {"zizmor.yml": "rules:\n"}, []),
+            ("the judge itself removed", {}, [".github/workflows/safety-net.yml"]),
+            ("the judge never runs", {".github/workflows/safety-net.yml": lambda t: t.replace("steps:", "if: false\n    steps:")}, []),
+            ("the starter's line taken out of a team's own hook", {".husky/pre-commit": without("Security starter")}, []),
         ]:
             with self.subTest(name):
                 self.check(1, files, delete=delete)
@@ -420,9 +460,25 @@ class CheckChange(Case):
         self.check(1, {}, rename=("tests/test_app.py", "tests/test_app.py.disabled"))
         self.check(0, {}, rename=("tests/test_app.py", "tests/test_main.py"))
 
-    def test_a_written_reason_turns_red_into_a_warning(self):
-        self.check(0, {"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception: only renames a variable", says="only renames a variable")
-        self.check(1, {"app.py": "x = 2\n"}, message="Tidy up\n\nCheck-exception:")
+    def test_a_reason_for_code_without_a_test_does_not_excuse_a_weaker_check(self):
+        self.check(0, {"app.py": "x = 2\n"}, message="Tidy up\n\nNo-test: only renames a variable", says="only renames a variable")
+        self.check(1, {"app.py": "x = 2\n"}, message="Tidy up\n\nNo-test:", says="No-test: ")
+        weaker = {".gitleaks.toml": "\n"}
+        self.check(1, {"app.py": "x = 2\n", **weaker}, message="Tidy up\n\nNo-test: only renames a variable", says=".gitleaks.toml")
+        self.check(0, weaker, message="Tidy up\n\nCheck-exception: the rules moved", says="the rules moved")
+        self.check(1, weaker, message="Tidy up\n\nCheck-exception:", says="Check-exception: ")
+        self.check(1, {"app.py": "x = 2\n", **weaker}, message="Tidy up\n\nCheck-exception: the rules moved", says="app.py")
+
+    def test_a_team_can_make_a_missing_test_a_warning(self):
+        self.check(0, {"app.py": "x = 2\n"}, env={"CODE_NEEDS_A_TEST": "no"}, says="app.py")
+        self.check(1, {"app.py": "x = 2\n", ".gitleaks.toml": "\n"}, env={"CODE_NEEDS_A_TEST": "no"})
+        self.assertIn("CODE_NEEDS_A_TEST: yes", (FILES / ".github/workflows/safety-net.yml").read_text())
+
+    def test_a_password_let_through_in_a_text_file_needs_a_reason_too(self):
+        self.check(1, {"docs/setup.md": "x = 'abc' <!-- gitleaks" + ":allow -->\n"}, says="docs/setup.md")
+
+    def test_says_when_a_workflow_of_the_project_is_deleted(self):
+        self.check(0, {}, delete=[".github/workflows/own.yml"], says=".github/workflows/own.yml")
 
     def test_strange_text_cannot_hide_or_fake_a_line(self):
         r = self.check(1, {"a.test.js": "it.sk" + "ip('\\c')\n", "::stop-commands::x.py": "x\n", "b.test.js": "it.on" + "ly('x')\n"})
@@ -440,7 +496,7 @@ class Packages(Case):
         self.write(d, {"osv": "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\ncd \"$last\" && cat holes.json\n" + answer + "\n"})
         (d / "osv").chmod(0o755)
         for holes in [before, after]:
-            found = [{"package": {"name": n, "version": "1", "ecosystem": "npm"}, "vulnerabilities": [{"id": i}]} for n, i in holes]
+            found = [{"package": {"name": n, "version": (v or ["1"])[0], "ecosystem": "npm"}, "vulnerabilities": [{"id": i}]} for n, i, *v in holes]
             self.write(d, {"holes.json": json.dumps({"results": [{"source": {"path": "x"}, "packages": found}]})})
             git("add", "-A", cwd=d)
             git("commit", "-q", "--allow-empty", "-m", "x", cwd=d)
@@ -456,6 +512,9 @@ class Packages(Case):
         self.assertIn("event-stream", r.stdout)
         self.assertNotIn("left-pad", r.stdout)
 
+    def test_a_newer_version_with_the_same_hole_is_not_new(self):
+        self.assertEqual(self.check([("left-pad", "GHSA-old", "1")], [("left-pad", "GHSA-old", "2")]).returncode, 0)
+
     def test_monday_shows_everything(self):
         self.assertEqual(self.check([], [("left-pad", "GHSA-old")], since=False).returncode, 1)
         self.assertEqual(self.check([], [], since=False).returncode, 0)
@@ -465,11 +524,11 @@ class Packages(Case):
 
 
 class RunTests(Case):
-    def outcome(self, files):
+    def outcome(self, files, env=None):
         d = self.folder()
         self.write(d, files)
         shutil.copytree(FILES / ".starter", d / ".starter", dirs_exist_ok=True)
-        r = run("sh", ".starter/run-tests.sh", cwd=d)
+        r = run("sh", ".starter/run-tests.sh", cwd=d, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def test_nothing_to_test_says_so(self):
@@ -504,6 +563,17 @@ class RunTests(Case):
     def test_my_own_tests_replace_the_automatic_ones(self):
         self.assertEqual(self.outcome({".starter/my-tests.sh": "exit 0\n", "package.json": '{"scripts": {"test": "exit 1"}}'})[0], 0)
         self.assertEqual(self.outcome({".starter/my-tests.sh": "exit 3\n"})[0], 3)
+        self.assertNotEqual(self.outcome({".starter/my-tests.sh": "false\ntrue\n"})[0], 0, "a failure halfway counts")
+
+    def test_pnpm_projects_that_call_pnpm_themselves(self):
+        app = {"package.json": '{"name": "top", "scripts": {"test": "pnpm -r test"}}', "pnpm-workspace.yaml": "packages: [a]\n",
+               "pnpm-lock.yaml": "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .: {}\n  a: {}\n"}
+        none = self.folder()  # GitHub's computers have no pnpm of their own
+        self.write(none, {"pnpm": "#!/bin/sh\necho pnpm: not found; exit 127\n"})
+        (none / "pnpm").chmod(0o755)
+        code, out = self.outcome({**app, "a/package.json": '{"name": "a", "scripts": {"test": "exit 0"}}'}, env={"PATH": f"{none}:{os.environ['PATH']}"})
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.outcome({**app, "a/package.json": '{"name": "a", "scripts": {"test": "exit 1"}}'})[0], 0)
 
     def test_an_unknown_tool_is_red_and_says_what_to_do(self):
         for f in ["yarn.lock", "bun.lock"]:
@@ -531,6 +601,15 @@ class RunTests(Case):
         self.assertEqual(self.outcome({"manage.py": manage, "requirements.txt": "", "shop/tests.py": "def test_a(): pass\n"})[0], 0)
         self.assertNotEqual(self.outcome({"manage.py": manage, "requirements.txt": "", "shop/tests.py": "def test_broken(): pass\n"})[0], 0)
 
+    def test_django_below_its_list_of_packages(self):
+        manage = "import sys\nsys.exit('broken' in open('shop/tests.py').read())\n"
+        app = {"backend/manage.py": manage, "requirements.txt": "", "backend/shop/tests/test_models.py": "import django_is_not_set_up\n"}
+        code, out = self.outcome({**app, "backend/shop/tests.py": "def test_a(): pass\n"})
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("No tests ran", out)
+        self.assertNotEqual(self.outcome({**app, "backend/shop/tests.py": "def test_broken(): pass\n"})[0], 0)
+        self.assertNotEqual(self.outcome({**app, "backend/shop/tests.py": "", "scripts/test_b.py": "def test_b(): assert False\n"})[0], 0)
+
     def test_python(self):
         self.assertEqual(self.outcome({"test_a.py": "def test_a(): assert True\n"})[0], 0)
         self.assertNotEqual(self.outcome({"tests/test_a.py": "def test_a(): assert False\n"})[0], 0)
@@ -543,13 +622,13 @@ class ProtectMain(Case):
         d = self.folder()
         self.write(d, {"bin/gh": "#!/bin/sh\n" + gh})
         (d / "bin/gh").chmod(0o755)
-        return run("sh", str(FILES / ".starter/protect-main.sh"), *args, cwd=d, env={"PATH": f"{d}/bin:{os.environ['PATH']}", "OUT": str(d / "sent")}), d
+        return run("sh", str(FILES / ".starter/protect-main.sh"), *args, cwd=d, env={"PATH": f"{d}/bin:{os.environ['PATH']}", "OUT": str(d / "sent")}, stdin=""), d
 
     GOOD = """case "$*" in
   "repo view"*) echo "me/app main" ;;
-  *"contents/.github/workflows/checks.yml"*) ;;
+  *"contents/.github/workflows/safety-net.yml"*) ;;
   *"/rulesets --jq"*) ;;
-  *"rules/branches/main"*) printf 'deletion\\nnon_fast_forward\\npull_request\\nrequired_status_checks\\ncheck checks\\npeople 1\\n' ;;
+  *"rules/branches/main"*) printf 'deletion\\nnon_fast_forward\\npull_request\\nrequired_status_checks\\ncheck checks\\ncheck safety-net\\npeople 1\\n' ;;
   *) cat > "$OUT" ;;
 esac
 """
@@ -561,12 +640,12 @@ esac
         rules = {x["type"]: x.get("parameters") for x in sent["rules"]}
         self.assertEqual(sent["enforcement"], "active")
         self.assertEqual(rules["pull_request"]["required_approving_review_count"], 1)
-        self.assertEqual(rules["required_status_checks"]["required_status_checks"][0]["context"], "checks")
+        self.assertEqual([c["context"] for c in rules["required_status_checks"]["required_status_checks"]], ["checks", "safety-net"])
         self.assertIn("non_fast_forward", rules)
         self.assertIn("ON", r.stdout)
 
     def test_does_not_claim_success_when_github_kept_something_else(self):
-        for gone in ["required_status_checks\\n", "check checks\\n", "people 1\\n"]:
+        for gone in ["required_status_checks\\n", "check checks\\n", "check safety-net\\n", "people 1\\n"]:
             with self.subTest(gone):
                 r, _ = self.ask(self.GOOD.replace(gone, "", 1), "1")
                 self.assertNotEqual(r.returncode, 0)
@@ -574,7 +653,7 @@ esac
                 self.assertNotIn("ON:", r.stdout)
 
     def test_wants_the_checks_on_github_first(self):
-        r, d = self.ask(self.GOOD.replace('checks.yml"*) ;;', 'checks.yml"*) exit 1 ;;'))
+        r, d = self.ask(self.GOOD.replace('safety-net.yml"*) ;;', 'safety-net.yml"*) exit 1 ;;'))
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse((d / "sent").exists())
 
@@ -606,18 +685,55 @@ class CodeRules(Case):
             "good/ok.sql": "create policy p on notes for select using (true);\ncreate policy q on notes for all using (auth.uid() = owner);\n",
             "good/firestore.rules": "match /{d=**} { allow read, write: if request.auth.uid == d; }\n",
             "good/supabase/migrations/1.sql": "create table notes (id int);\nalter table notes enable row level security;\n",
+            "good/supabase/migrations/2.sql": "-- Create table for notes\ncreate table if not exists notes (id int);\nalter table notes enable row level security;\n",
+            "good/supabase/migrations/3.sql": 'CREATE TABLE IF NOT EXISTS "public"."notes" ("id" int);\nALTER TABLE "public"."notes" ENABLE ROW LEVEL SECURITY;\n',
+            "bad/supabase/migrations/4.sql": 'CREATE TABLE IF NOT EXISTS "public"."notes" ("id" int);\n',
         })
         r = run("semgrep", "scan", "--config", str(FILES / ".starter/code-rules.yml"), "--metrics=off", "--disable-version-check", "--json", "--no-git-ignore", ".", cwd=d)
         found = sorted({x["path"] for x in json.loads(r.stdout)["results"]})
-        self.assertEqual(found, ["bad/a.ts", "bad/b.js", "bad/default.sql", "bad/firestore.rules", "bad/off.sql", "bad/open.sql", "bad/plain/firestore.rules", "bad/supabase/migrations/1.sql", "bad/supabase/two.sql"])
+        self.assertEqual(found, ["bad/a.ts", "bad/b.js", "bad/default.sql", "bad/firestore.rules", "bad/off.sql", "bad/open.sql", "bad/plain/firestore.rules", "bad/supabase/migrations/1.sql", "bad/supabase/migrations/4.sql", "bad/supabase/two.sql"])
 
 
 class GitHubSetup(Case):
     def test_zizmor_finds_nothing_in_the_starter_s_own_setup(self):
         run("zizmor", "--offline", "--no-progress", str(FILES / ".github"), cwd=REPO, ok=True)
 
+    def scan(self, before, after, since=True):
+        d = self.folder()
+        git("init", "-q", cwd=d)
+        for steps in [before, after]:
+            self.write(d, {".github/workflows/own.yml": "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n" + steps})
+            git("add", "-A", cwd=d)
+            git("commit", "-q", "--allow-empty", "-m", "x", cwd=d)
+        return run("sh", str(FILES / ".starter/check-github.sh"), "zizmor", *(["HEAD^1"] if since else []), cwd=d)
+
+    def test_old_problems_in_a_workflow_do_not_block_a_change_to_it(self):
+        old = "      - uses: actions/setup-node@v4\n"
+        new = '      - run: echo "${{ github.event.head_commit.message }}"\n'
+        r = self.scan(old, old.replace("v4", "v5") + "      - run: echo hi\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 older", r.stdout)
+        r = self.scan(old, old + new)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("template-injection", r.stdout)
+        self.assertEqual(self.scan(old, old + old.replace("node", "python")).returncode, 1, "one more of the same kind is new")
+        self.assertEqual(self.scan(old, old, since=False).returncode, 1)
+        self.assertEqual(self.scan("      - run: echo hi\n", "      - run: echo ho\n").returncode, 0)
+
+    def test_a_scan_that_could_not_look_is_red(self):
+        d = self.folder()
+        self.write(d, {".github/workflows/own.yml": "on: push\n"})
+        self.assertNotEqual(run("sh", str(FILES / ".starter/check-github.sh"), "false", cwd=d).returncode, 0)
+
+    def test_the_judge_runs_nothing_from_the_change(self):
+        text = (FILES / ".github/workflows/safety-net.yml").read_text()
+        self.assertIn("contents: read", text)
+        self.assertNotIn("ref:", text)  # it checks out the main branch only
+        self.assertNotIn("${{", text.split("run: |")[1])
+        self.assertNotIn("secrets.", text)
+
     def test_every_action_and_download_is_pinned(self):
-        text = (FILES / ".github/workflows/checks.yml").read_text()
+        text = "".join(p.read_text() for p in (FILES / ".github/workflows").iterdir())
         for line in text.splitlines():
             if "uses:" in line:
                 self.assertRegex(line, r"@[0-9a-f]{40} # v")

@@ -14,6 +14,7 @@ block() { echo "Blocked by the starter's guard: $1" >&2; exit 2; }
 bare=$(printf '%s' "$cmd" | sed -E 's/\\"[^"]*\\"//g; s/'"'[^']*'"'//g; s/\\\\\\n/ /g; s/\\n/;/g')
 option 'git[^|;&]* commit[^|;&]* -[a-zA-Z]*n' && block "never skip the checks. Fix what they found."
 has '--no-verif' && block "never skip the checks. Fix what they found."
+option '(^|[;&|( ])HUSKY=0' && block "never skip the checks. Fix what they found."
 has 'core\.hookspath' && block "don't switch the checks off."
 if option 'git[^|;&]* push[^|;&]* (--force([^-]|$)|-[a-zA-Z]*f|\+[^ ])' || has 'git[^|;&]* push[^|;&]* (\\"|'"'"')\+'; then
   block "no force-pushing, because it can erase other people's work. After a rebase, use --force-with-lease."
@@ -39,7 +40,7 @@ fi
 rest=$(printf '%s' "$rest" | sed -E 's/\\n/;/g')
 
 # The safety files are changed with the Edit tool, which asks the person first.
-files='(\.claude|\.githooks|\.github|\.starter|\.gitleaks\.toml)([^A-Za-z0-9_-]|$)'
+files='(\.claude|\.githooks|\.github|\.starter|\.gitleaks\.toml|\.(gitleaks|semgrep)ignore|osv-scanner\.toml|zizmor\.ya?ml|\.husky/pre-commit)([^A-Za-z0-9_-]|$)'
 writes='(rm|mv|cp|ln|tee|chmod|truncate|rsync|unlink|(sed|perl) [^;&|]*-[a-zA-Z]*i[^ ]*|git (rm|mv|checkout|restore))'
 before='([^;&|]*[] "'"'"'/=\\])?'
 if left "(^|[;&|( ])$writes $before$files" || left ">[>|]? *[^ ;&|]*$files" ||

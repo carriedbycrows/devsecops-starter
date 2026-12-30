@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request stops the run it replaces.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # A pull request or a push answers for what it adds, so an old problem never blocks new work.
 # The Monday run, and one you start by hand, looks at everything.
 jobs:
@@ -49,13 +54,6 @@ jobs:
       - name: The alarm still works
         if: ${{ !cancelled() }}
         run: sh .starter/self-test.sh
-      - name: Nothing switched off, and tests with the code
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        run: |
-          # The main branch's copy is the judge, so a change can't loosen the rule it is judged by.
-          judge="$RUNNER_TEMP/check-change.sh"
-          git show "$CHANGED_SINCE:.starter/check-change.sh" > "$judge" 2>/dev/null || cp .starter/check-change.sh "$judge"
-          sh "$judge" "$CHANGED_SINCE" HEAD
       - name: Packages with known security holes
         if: ${{ !cancelled() }}
         run: |
@@ -76,15 +74,7 @@ jobs:
             --error --exclude .starter ${CHANGED_SINCE:+--baseline-commit "$CHANGED_SINCE"} .
       - name: Unsafe GitHub setup
         if: ${{ !cancelled() }}
-        run: |
-          if [ -n "$CHANGED_SINCE" ] && git diff --quiet --diff-filter=d "$CHANGED_SINCE" HEAD -- .github; then
-            echo "Nothing in .github changed."
-          elif [ -n "$CHANGED_SINCE" ]; then
-            git diff -z --name-only --diff-filter=d "$CHANGED_SINCE" HEAD -- '.github/workflows/*.yml' '.github/workflows/*.yaml' '.github/actions' .github/dependabot.yml |
-              xargs -0 -r .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium
-          else
-            .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium .github
-          fi
+        run: sh .starter/check-github.sh "$PWD/.starter/venv/tools/bin/zizmor" "$CHANGED_SINCE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: ${{ !cancelled() && hashFiles('.nvmrc') != '' }}
         with:

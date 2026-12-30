@@ -1,16 +1,16 @@
 #!/bin/sh
 # Runs the project's own tests, lint and type checks, in every folder that has them.
 # Knows npm, pnpm, pip and uv. If your project needs something else, such as a database or yarn,
-# write the commands in .starter/my-tests.sh. Then only that file is run.
+# write the commands in .starter/my-tests.sh. Then only that file is run, and it stops at the first failure.
 set -eu
 cd "$(dirname "$0")/.."
-if [ -f .starter/my-tests.sh ]; then exec sh .starter/my-tests.sh; fi
+if [ -f .starter/my-tests.sh ]; then exec sh -e .starter/my-tests.sh; fi
 top=$(pwd)
 tools=$top/.starter/venv/tools/bin
 tested=no
 failed=
 list() { find . \( -name node_modules -o -name .starter -o -name .git -o -name .venv -o -name venv \) -prune -o -type f \( "$@" \) -print; }
-folders() { sed 's#/[^/]*$##' | sort -u; }
+folders() { sed 's#/[^/]*$##' | LC_ALL=C sort -u; }
 fail() { failed="$failed
 - $1"; }
 unknown() { fail "$1: this starter doesn't know $2. Write your own commands in .starter/my-tests.sh"; }
@@ -22,12 +22,16 @@ attempt() {
 }
 
 # --- JavaScript and TypeScript. Packages may not run code while they are installed; the project's own steps may.
+node_run() { # node_run <folder> <npm's words for running a script>
+  where=$1; shift
+  if [ -f "$where/pnpm-lock.yaml" ] || [ -f pnpm-workspace.yaml ]; then attempt "$where" npx --yes pnpm@10 run "$@"; else attempt "$where" npm run "$@"; fi
+}
 install_node() {
   if [ -f "$1/yarn.lock" ] || [ -f "$1/bun.lock" ] || [ -f "$1/bun.lockb" ]; then unknown "$1" "yarn or bun"; return 1
   elif [ -f "$1/pnpm-lock.yaml" ]; then attempt "$1" npx --yes pnpm@10 install --frozen-lockfile --ignore-scripts
   elif [ -f "$1/package-lock.json" ]; then attempt "$1" npm ci --ignore-scripts
   else attempt "$1" npm install --ignore-scripts; fi
-  attempt "$1" npm run --if-present postinstall
+  node_run "$1" --if-present postinstall
 }
 shared=no
 if [ -f pnpm-workspace.yaml ] || { [ -f package.json ] && node -e 'process.exit(require("./package.json").workspaces ? 0 : 1)'; }; then
@@ -46,7 +50,7 @@ while IFS= read -r folder; do
   [ "$shared" = yes ] || install_node "$folder" || continue
   for script in $scripts; do
     case "$script" in test*) tested=yes ;; esac
-    attempt "$folder" npm run "$script"
+    node_run "$folder" "$script"
   done
 done <<EOF
 $(list -name package.json | folders)
@@ -56,6 +60,9 @@ EOF
 python_folders=$(list -name requirements.txt -o -name pyproject.toml | folders)
 python_tests=$(list -name 'test_*.py' -o -name '*_test.py')
 if [ -z "$python_folders" ] && [ -n "$python_tests" ]; then python_folders=.; fi
+django_folders=$(list -name manage.py | folders)
+# The nearest folder at or above this path that has a list of packages.
+owner() { printf '%s\n' "$python_folders" | while IFS= read -r one; do case "$1/" in "$one"/*) printf '%s\n' "$one" ;; esac; done | tail -n 1; }
 n=0
 while IFS= read -r folder; do
   [ -n "$folder" ] || continue
@@ -84,17 +91,26 @@ while IFS= read -r folder; do
     if grep -Eqs '^ *(files|packages|modules) *=' "$folder/mypy.ini" "$settings"; then attempt "$folder" "$@" -m mypy
     else attempt "$folder" "$@" -m mypy .; fi
   fi
-  if [ -f "$folder/manage.py" ] && ! grep -qs 'DJANGO_SETTINGS_MODULE' "$settings" "$folder/pytest.ini" "$folder/setup.cfg"; then
-    if grep -rqs --include='test*.py' 'def test' "$folder"; then tested=yes; fi
-    attempt "$folder" "$@" manage.py test
-    continue
+  # Django runs its own tests, from the folder with its manage.py. The rest is for pytest.
+  others=$python_folders
+  if ! grep -qs 'DJANGO_SETTINGS_MODULE' "$settings" "$folder/pytest.ini" "$folder/setup.cfg"; then
+    while IFS= read -r django; do
+      [ -n "$django" ] && [ "$(owner "$django")" = "$folder" ] || continue
+      if grep -rqs --include='test*.py' 'def test' "$django"; then tested=yes; fi
+      attempt "$django" "$@" manage.py test
+      [ "$django" != "$folder" ] || continue 2
+      others="$others
+$django"
+    done <<LIST
+$django_folders
+LIST
   fi
   # A folder below this one that has its own packages gets its own turn.
   set -- "$@" -m pytest
   while IFS= read -r other; do
     case "$other" in "$folder"/*) set -- "$@" "--ignore=${other#"$folder"/}" ;; esac
   done <<LIST
-$python_folders
+$others
 LIST
   echo "== $folder: pytest"
   code=0
@@ -105,7 +121,7 @@ done <<EOF
 $python_folders
 EOF
 printf '%s\n' "$python_tests" | while IFS= read -r file; do
-  if [ -n "$file" ] && printf '%s\n' "$python_folders" | { while IFS= read -r folder; do case "$file" in "$folder"/*) exit 1 ;; esac; done; }; then
+  if [ -n "$file" ] && [ -z "$(owner "$file")" ]; then
     echo "::warning::$file wasn't run, because it is outside every folder with a requirements.txt or pyproject.toml."
   fi
 done

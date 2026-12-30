@@ -67,7 +67,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install -q --disable-pip-version-check --require-hashes -r .starter/tools.txt
+          "$RUNNER_TEMP/tools/bin/pip" install -q --disable-pip-version-check --require-hashes -r .starter/tools.lock
       - name: Unsafe code
         if: ${{ !cancelled() }}
         run: |

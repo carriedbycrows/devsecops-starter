@@ -91,7 +91,7 @@ It doesn't make an app secure. In particular:
 
 ## What has been tried
 
-- **Its own tests:** 76 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
+- **Its own tests:** 79 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
 - **On GitHub (30 Dec 2026), in a private test project:** a small Next.js and FastAPI app with a login page went green in about a minute, without a false alarm. A pull request with one mistake for each check went red on every check. One that replaced the checks with `echo ok` was still red, because of `safety-net.yml`.
 - **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. Each had deleted tests or switched off a check.
 - **On a Mac (30 Dec 2026):** Claude unzipped and installed version 1 in about 25 seconds. Permissions were approved in advance, so time spent clicking Allow is not included.

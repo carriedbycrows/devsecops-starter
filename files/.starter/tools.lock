@@ -1,4 +1,5 @@
-# The code scanners GitHub runs, and everything they need, each with a checksum. Dependabot suggests updates.
+# The code scanners GitHub runs, and everything they need, each with a checksum.
+# Not named .txt, because GitHub would then suggest updates to these one by one.
 # Made with: uv pip compile --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 (semgrep, zizmor, ruff, uv)
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \

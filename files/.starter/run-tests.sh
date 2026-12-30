@@ -133,9 +133,12 @@ LIST
   done <<LIST
 $others
 LIST
+  # Tests in "backend" that say "from backend.x import y" need the folder above it.
+  above=
+  if grep -Eqrs --include='*.py' "^ *(from|import) ${folder##*/}[. ]" "$folder"; then above=:$(cd "$folder/.." && pwd); fi
   echo "== $folder: pytest"
   code=0
-  (cd "$folder" && PYTHONPATH="src:.:$top${PYTHONPATH:+:$PYTHONPATH}" "$@") </dev/null || code=$?
+  (cd "$folder" && PYTHONPATH="src:.$above${PYTHONPATH:+:$PYTHONPATH}" "$@") </dev/null || code=$?
   # pytest answers 5 when it found no tests at all.
   if [ "$code" -ne 5 ]; then tested=yes; [ "$code" -eq 0 ] || fail "$folder: pytest"; fi
 done <<EOF

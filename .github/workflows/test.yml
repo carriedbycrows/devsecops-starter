@@ -23,7 +23,7 @@ jobs:
       - name: Install the code scanners
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
-          "$RUNNER_TEMP/tools/bin/pip" install -q --require-hashes -r files/.starter/tools.txt
+          "$RUNNER_TEMP/tools/bin/pip" install -q --require-hashes -r files/.starter/tools.lock
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Test
         run: python3 -m unittest discover -v tests

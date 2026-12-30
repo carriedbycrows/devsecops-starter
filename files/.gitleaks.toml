@@ -96,12 +96,17 @@ keywords = ["secret", "pass"]
 regexes = [
   '''^[^0-9]+$''',
   '''^(arn:|op://|vault:|projects/|/run/secrets/)''', # where the secret is kept, not the secret
+  '''(?i)^(test|ci|dev|local)[_-][\w-]*$''', # made up for a test run
 ]
 
 # Harmless text next to the word "password".
 [[allowlists]]
-targetRules = ["plain-password", "plain-secret", "password-in-address", "password-as-fallback", "password-in-sql", "password-in-settings-file"]
+targetRules = [
+  "plain-password", "plain-secret", "password-in-address", "password-as-fallback", "secret-as-fallback", "password-as-shell-default",
+  "password-in-connection-string", "password-in-sql", "password-in-settings-file", "secret-in-settings-file",
+]
 regexes = [
+  '''(?i)^(your|change|replace|insert|enter|example|sample|dummy|fake)[_-][\w-]*$''', # "change-me-to-32-characters"
   '''^[<\[{(]+[\w -]+[>\]})]+$''', # "<password>" and "[YOUR-PASSWORD]" show where one goes
   '''^\$\{[A-Za-z0-9_.]+\}/[A-Za-z0-9/_.-]*$''', # an address, such as `${base}/auth/reset`
   '''^[a-z]*\[[a-z-]+=$''', # looks for a field on a page, such as input[name="password"]

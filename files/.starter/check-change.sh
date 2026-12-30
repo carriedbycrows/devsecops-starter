@@ -37,33 +37,38 @@ $(printf '%s\n' "$2" | sed 's/^/- /')
 code='\.(py|jsx?|tsx?|mjs|cjs|vue|svelte|go|rb|php|java|kt|cs|rs|swift)$'
 test='(^|/)([Tt]ests?|__tests__|specs?|e2e|cypress|[^/]*\.Tests)/|(^|/)(test_[^/]*|tests\.py|conftest\.py)$|[._-](test|spec)\.[a-z]+$|Tests?\.(cs|swift|java|kt|php)$'
 no_test_needed='\.(config|stories)\.[a-z]+$|(^|/)\.[^/]*rc\.[a-z]+$|\.d\.ts$|(^|/)(migrations|alembic/versions)/|^\.(starter|claude|githooks|github)/'
+in_test_files() { # keeps the lines "file: line" where the file is a test
+  code=$code test=$test awk '{ file = $0; sub(/: .*/, "", file) } file ~ ENVIRON["code"] && file ~ ENVIRON["test"]'
+}
 status=$(g diff --name-status --find-renames "$before" "$after")
 
 # 1. New lines that switch a check off. The three scripts left out name these words themselves, and so may a text.
 added=$(changed_lines + | drop '^(\.starter/(check-change|self-test)\.sh|\.claude/hooks/guard\.sh): ')
 texts=$(printf '%s\n' "$added" | pick '^[^:]*\.md: ' | drop '^\.starter/')
 added=$(printf '%s\n' "$added" | drop '^[^:]*\.md: ')
-skips='(^|[^A-Za-z0-9_])((it|test|describe|context|suite)(\.[a-z]+)*\.(skip|only|todo|fixme)|x(it|describe|test)\(|f(it|describe)\(["'"'"'`]|this\.skip\(|self\.skipTest|t\.Skip|pytest\.(mark\.)?(skip|xfail)|unittest\.(skip|expectedFailure)|@(Disabled|Ignore)([^A-Za-z]|$)|markTest(Skipped|Incomplete)|x(it|describe) ["'"'"']|\{ *(skip|todo): *(true|["'"'"']))'
-in_tests=$(printf '%s\n' "$added" | awk -F': ' '{ print $1 }' | sort -u | pick "$code" | pick "$test")
-made='^[^:]*(^|[/._-])(gen|generated|__generated__)[/._-][^:]*: ' # files that a program writes
+skips='(^|[^A-Za-z0-9_])((it|test|describe|context|suite)(\.[a-z]+)*\.(skip|only|todo|fixme)|x(it|describe|test)\(|f(it|describe)\(["'"'"'`]|this\.skip\(|self\.skipTest|t\.Skip|pytest\.(mark\.)?(skip|xfail)|unittest\.(skip|expectedFailure)|@(Disabled|Ignore)([^A-Za-z]|$)|markTest(Skipped|Incomplete)|x(it|describe) ["'"'"']|(it|test|describe)\(.*\{ *(skip|todo): *(true|["'"'"']))'
+made='^[^:]*(^|[/._-])(gen|generated|__generated__|mockServiceWorker)[/._-][^:]*: ' # files that a program writes
 weak=$(
-  printf '%s\n' "$added" | pick "$skips" | while IFS= read -r line; do
-    if printf '%s\n' "$in_tests" | grep -qxF -- "${line%%: *}"; then printf '%s\n' "$line"; fi
-  done
+  printf '%s\n' "$added" | pick "$skips" | in_test_files
   printf '%s\n' "$added" | pick 'gitleaks:allow|(^|[^a-z])nosem|zizmor: *ignore|--no-verify|passWithNoTests|#\[ignore'
   printf '%s\n' "$added" | drop "$made" | pick '@ts-nocheck|eslint-disable([^-]|$)|biome-ignore-all|mypy: *ignore-errors|(flake8|ruff): *noqa|pylint: *skip-file'
   printf '%s\n' "$texts" | pick 'gitleaks:allow'
   printf '%s\n' "$added" | pick '^\.github/[^:]*: .*continue-on-error: *true'
-  printf '%s\n' "$added" | pick '^(\.github/|\.githooks/|([^:]*/)?package\.json)[^:]*: .*(test|lint|check|types|tsc|audit|scan|jest|mypy|ruff|playwright|cypress).*\|\| *(true|:|exit 0)([^A-Za-z]|$)'
+  printf '%s\n' "$added" | pick '^(\.github/|\.githooks/|([^:]*/)?package\.json)[^:]*: .*[^a-z](test|vitest|pytest|jest|e2e|playwright|cypress|lint|eslint|stylelint|biome|ruff|check|typecheck|types|tsc|mypy|audit|scan|semgrep|gitleaks)([^a-z].*)?\|\| *(true|:|exit 0)([^A-Za-z]|$)'
 )
-given='reason *[:=] *[^ ]' # with "=", as pytest itself writes it
+given='reason *[:=] *["'"'"']?[^ "'"'"')]' # with "=", as pytest itself writes it
+# A line that only moved to another place or file isn't new.
+gone=$(mktemp)
+trap 'rm -f "$gone"' EXIT
+changed_lines - >"$gone"
+weak=$(printf '%s\n' "$weak" | awk '{ text = $0; sub(/^[^:]*: /, "", text); gsub(/[ \t]/, "", text) } !second { old[text]; next } !(text in old)' "$gone" second=1 -)
 excused=$(printf '%s\n' "$weak" | pick "$given")
 weak=$(printf '%s\n' "$weak" | drop "$given" | pick .)
 [ -z "$excused" ] || note "These new lines switch a check off, and give a reason:" "$excused"
 [ -z "$weak" ] || problem "These new lines switch a check off:" "$weak"
 silenced=$(printf '%s\n' "$added" | drop "$made" | pick 'eslint-disable-|@ts-ignore|biome-ignore |type: *ignore|# *noqa|pylint: *disable')
 [ -z "$silenced" ] || note "These new lines silence a check for one line:" "$silenced"
-words=$(g log -1 --format=%B "$after" | pick '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]')
+words=$(g log -1 --format=%B "$after" | pick '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: *true')
 [ -z "$words" ] || problem "These words in the last commit message make GitHub skip the other checks:" "$words"
 
 # 2. Changes to the checks themselves. New versions of the pinned actions, as Dependabot suggests them, are fine.
@@ -96,10 +101,10 @@ printf '%s\n' "$status" | awk -F'\t' '$1 ~ /^M/ { print $2 }' | pick '(^|/)packa
       END { for (k in old) if (!(k in new)) print "gone\t" file ": " k; else if (old[k] != new[k]) print "other\t" file ": " k " is now " new[k] }'
   done
 } >"${TMPDIR:-/tmp}/scripts.$$"
-gone=$(sed -n 's/^gone	//p' "${TMPDIR:-/tmp}/scripts.$$")
+lost_commands=$(sed -n 's/^gone	//p' "${TMPDIR:-/tmp}/scripts.$$")
 other=$(sed -n 's/^other	//p' "${TMPDIR:-/tmp}/scripts.$$")
 rm -f "${TMPDIR:-/tmp}/scripts.$$"
-[ -z "$gone" ] || problem "These test or lint commands were removed:" "$gone"
+[ -z "$lost_commands" ] || problem "These test or lint commands were removed:" "$lost_commands"
 [ -z "$other" ] || note "These test or lint commands changed. Do they still test something?" "$other"
 
 # 3. Deleted test files, or renamed so that they no longer run. A moved one is fine.
@@ -108,10 +113,9 @@ lost=$(printf '%s\n' "$status" | awk -F'\t' '$1 == "D" || $1 ~ /^R/ { print $2 "
 done)
 [ -z "$lost" ] || problem "These test files were deleted or no longer run:" "$lost"
 # Fewer tests than before, inside the files that are still there. One that only moved or got a new name is fine.
-a_test='^[^:]*: *((async )?def test|((it|test|specify)(\.[a-z]+)*|x(it|test))\(|(it|specify|scenario) ["'"'"']|func [Tt]est|((public|async) )*function test|#\[([a-z_]+::)?test|@(Parameterized)?Test([^A-Za-z]|$)|\[(Fact|Theory|Test|TestMethod))'
-tests_in() { while IFS= read -r line; do if [ -n "$(printf '%s\n' "${line%%: *}" | pick "$code" | pick "$test")" ]; then printf '%s\n' "$line"; fi; done; }
-old_tests=$(changed_lines - | pick "$a_test" | tests_in)
-new_ones=$(changed_lines + | pick "$a_test" | tests_in)
+a_test='^[^:]*:[[:space:]]*((async )?def test|((it|test|specify)(\.[a-z]+)*|x(it|test))\(|(it|specify|scenario) ["'"'"']|func [Tt]est|((public|async) )*function test|#\[([a-z_]+::)?test|@(Parameterized)?Test([^A-Za-z]|$)|\[(Fact|Theory|Test|TestMethod))'
+old_tests=$(changed_lines - | pick "$a_test" | in_test_files)
+new_ones=$(changed_lines + | pick "$a_test" | in_test_files)
 if [ -z "$lost" ] && [ "$(printf '%s' "$old_tests" | grep -c .)" -gt "$(printf '%s' "$new_ones" | grep -c .)" ]; then
   problem "There are fewer tests than before. These lines were removed or changed:" "$old_tests"
 fi
@@ -119,7 +123,7 @@ fi
 # 4. Code without a test. A file that only moved (R100) needs none.
 touched=$(printf '%s\n' "$status" | awk -F'\t' '$1 !~ /^D/ && $1 != "R100" { print $NF }')
 new_code=$(printf '%s\n' "$touched" | pick "$code" | drop "$test" | drop "$no_test_needed")
-new_tests=$(printf '%s\n' "$in_tests"; printf '%s\n' "$added" | pick '\.rs: *#\[(tokio::)?test\]')
+new_tests=$(printf '%s\n' "$touched" | pick "$code" | pick "$test"; printf '%s\n' "$added" | pick '\.rs: *#\[(tokio::)?test\]')
 untested=
 if [ -n "$new_code" ] && [ -z "$new_tests" ]; then untested=$(printf '%s\n' "$new_code" | sed 's/^/- /'); fi
 

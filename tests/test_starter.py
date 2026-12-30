@@ -2,7 +2,7 @@
 
 They install the starter in throwaway projects and check what it stops and what it lets through.
 Needs git, node and npm. The code-scan and GitHub-setup tests also need semgrep and zizmor on the PATH
-(pip install -r files/.starter/tools.txt).
+(pip install -r files/.starter/tools.lock).
 """
 import json
 import os
@@ -10,6 +10,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -294,6 +295,12 @@ class Passwords(Installed):
             (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:?set this first}}", "a.yml"),
             ('const s = process.env.JWT_SECRET || ""', "a.js"),
             ("  secret: my-app-settings", "a.yml"),
+            ("JWT_SECRET=change-me-to-32-characters", ".env.example"),
+            ("NEXTAUTH_SECRET=your-32-character-secret-here", ".env.example"),
+            ("SMTP_PASS=your-app-" + PW + "-16", ".env.example"),
+            (f"DB_{PW.upper()}=your_{PW}_123", ".env.example"),
+            ("  JWT_SECRET: dummy-secret-1", ".github/workflows/ci.yml"),
+            ("  JWT_SECRET: test-secret-1", ".github/workflows/ci.yml"),
             ("  API_SECRET: arn:aws:secretsmanager:eu-north-1:123456789012:secret:shop", "a.yml"),
             ("  JWT_SECRET: /run/secrets/jwt1", "a.yml"),
             (f"resetP{PW[1:]}: `${{base}}/auth/reset`", "a.ts"),
@@ -438,7 +445,7 @@ class CheckChange(Case):
             ("a.py", "x = 'abc'  # gitleaks" + ":allow"), ("a.py", "eval(x)  # nosem" + "grep"), ("a.js", "eval(x) // no" + "sem"),
             ("a.ts", "// @ts-no" + "check"), ("a.ts", "/* eslint-dis" + "able */"), ("a.py", "# mypy: ignore-" + "errors"), ("a.py", "# ruff: no" + "qa"),
             ("tests/ATest.php", "$this->markTestSk" + "ipped();"), ("src/test/ATest.java", "@Dis" + "abled"), ("a.test.js", "test('x', { sk" + "ip: true }, f)"),
-            (".github/workflows/deploy.yml", "        continue-on-error: true"), ("web/package.json", '{"scripts": {"test": "jest || true"}}'),
+            (".github/workflows/deploy.yml", "        continue-on-error: true"), (".github/workflows/deploy.yml", "      - run: npm run e2e || true"), ("web/package.json", '{"scripts": {"test": "jest || true"}}'),
             ("web/package.json", '{"scripts": {"test": "jest --passWithNoTests"}}'), ("release.sh", "git commit --no-ver" + "ify -m x"),
         ]:
             with self.subTest(line):
@@ -447,6 +454,7 @@ class CheckChange(Case):
     def test_a_reason_on_the_line_is_enough(self):
         self.check(0, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason: made up for the test\n", **self.TEST}, says="made up for the test")
         self.check(1, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason:\n", **self.TEST})
+        self.check(1, {"tests/test_app.py": self.BEFORE["tests/test_app.py"] + '@pytest.mark.sk' + 'ip(reason="")\ndef test_y(): pass\n'})
         self.check(0, {"tests/test_app.py": self.BEFORE["tests/test_app.py"] + '@pytest.mark.sk' + 'ipif(WINDOWS, reason="needs a Mac")\ndef test_y(): pass\n'}, says="needs a Mac")
 
     def test_emptied_checks_fail(self):
@@ -486,14 +494,29 @@ class CheckChange(Case):
         self.check(0, {"tests/test_app.py": one, "tests/test_b.py": two.replace("test_x", "test_z")}, before=before)
         js = "test('a', () => {})\nit('b', () => {})\n"
         self.check(1, {"a.test.ts": "test('a', () => {})\n"}, before={"a.test.ts": js}, says="it('b'")
-        self.check(1, {"app.py": "x = 2\n", "tests/test_app.py": two.replace("    assert True\n", "", 1).replace("def test_x():\n", "")}, before=before, says="app.py")
+        self.check(1, {"app.py": "x = 2\n", "tests/test_app.py": two.replace("    assert True\n", "", 1).replace("def test_x():\n", "")}, before=before, says="def test_x")
+        tabs = "describe('a', () => {\n\tit('a', () => {})\n\tit('b', () => {})\n})\n"
+        self.check(1, {"a.test.ts": tabs.replace("\tit('b', () => {})\n", "")}, before={"a.test.ts": tabs}, says="it('b'")
+        self.check(0, {"a.test.ts": tabs}, before={"a.test.ts": tabs.replace("\t", "  ")})
+        self.check(0, {"app.py": "x = 2\n", "tests/test_app.py": "def test_x():\n    assert x\n"}, before={"tests/test_app.py": "def test_x():\n    assert x\n    assert y\n"})
 
     def test_a_silenced_line_is_pointed_out(self):
         self.check(0, {"a.ts": "// eslint-dis" + "able-next-line no-console\nconsole.log(1)\n", **self.TEST}, says="a.ts")
         self.check(0, {"src/routeTree.gen.ts": "/* eslint-dis" + "able */\n// @ts-no" + "check\n", **self.TEST})
 
+    def test_a_moved_file_brings_nothing_new(self):
+        off = {"old.ts": "/* eslint-dis" + "able */\n// @ts-no" + "check\n" + "x = 1\n" * 9}
+        self.check(0, {}, before=off, rename=("old.ts", "new.ts"))
+
+    def test_a_large_change_is_judged_quickly(self):
+        many = "".join(f"it('case {i}', () => {{}})\n" for i in range(3000))
+        start = time.monotonic()
+        self.check(0, {"a.test.ts": many.replace("case", "example")}, before={"a.test.ts": many})
+        self.assertLess(time.monotonic() - start, 8)
+
     def test_words_that_make_github_skip_the_checks_fail(self):
         self.check(1, {"README.md": "x\n"}, message="Update [skip ci]", says="skip ci")
+        self.check(1, {"README.md": "x\n"}, message="Update\n\n\nskip-checks: true", says="skip-checks")
 
     def test_git_settings_cannot_hide_a_change(self):
         self.check(1, {"a.test.ts": "test.sk" + "ip('x', f)\n"}, before={".gitattributes": "*.ts -diff\n"}, says="a.test.ts")
@@ -506,8 +529,9 @@ class CheckChange(Case):
         def newer(text):
             return text.replace("# v7.0.1", "# v7.0.2").replace("actions/checkout@3d3c", "actions/checkout@4d3c")
         self.check(0, {".github/workflows/checks.yml": newer})
-        self.check(1, {".starter/tools.txt": lambda t: t.replace("ruff==0.", "ruff==1.")})  # the scanners change with a new version of the starter
-        self.assertNotIn("/.starter", (FILES / ".github/dependabot.yml").read_text())
+        self.check(1, {".starter/tools.lock": lambda t: t.replace("ruff==0.", "ruff==1.")})  # the scanners change with a new version of the starter
+        # Dependabot reads every .txt and .in file in the folders below the top one, .starter included.
+        self.assertEqual([p for p in FILES.rglob("*") if p.suffix in (".txt", ".in")], [])
 
     def test_a_removed_test_or_lint_command_fails(self):
         self.check(1, {"package.json": '{"scripts": {"lint": "eslint .", "build": "x"}}\n'}, says="test")
@@ -516,7 +540,8 @@ class CheckChange(Case):
 
     def test_ordinary_lines_are_not_switched_off_checks(self):
         self.check(0, {"app.py": "skip = 3\nlist.only = 1\nmodel.fit(x)\nit.skip(2)\n", "tests/test_app.py": "def test_skip_button():\n    assert model.fit(x)\n", "docs/my notes.md": "use --no-ver" + "ify never\n"})
-        self.check(0, {"web/package.json": '{"scripts": {"prepare": "husky || true"}}\n', ".github/workflows/deploy.yml": "      - run: docker stop app || true\n"})
+        self.check(0, {"web/package.json": '{"scripts": {"prepare": "husky || true"}}\n', ".github/workflows/deploy.yml": "      - run: docker stop app || true\n      - run: docker pull app:latest || true\n"})
+        self.check(0, {"tests/test_app.py": self.BEFORE["tests/test_app.py"] + "x = 1\n", "a.test.ts": "api.send({ todo: 'Buy milk' }); list({ skip: true })\n", "public/mockServiceWorker.js": "/* eslint-dis" + "able */\n"})
 
     def test_a_deleted_or_disabled_test_file_fails_but_a_moved_one_passes(self):
         self.check(1, {}, delete=["tests/test_app.py"], says="tests/test_app.py")
@@ -587,7 +612,8 @@ class Packages(Case):
             self.write(d, {"holes.json": text})
             git("add", "-A", cwd=d)
             git("commit", "-qm", "x", cwd=d)
-        run("sh", str(FILES / ".starter/check-packages.sh"), str(d / "osv"), "HEAD^1", cwd=d, ok=True)
+        r = run("sh", str(FILES / ".starter/check-packages.sh"), str(d / "osv"), "HEAD^1", cwd=d, ok=True)
+        self.assertIn("couldn't read what was there before", r.stdout)
 
     def test_monday_shows_everything(self):
         self.assertEqual(self.check([], [("left-pad", "GHSA-old")], since=False).returncode, 1)
@@ -694,6 +720,10 @@ class RunTests(Case):
             before = sorted(p.name for p in (d / ".starter").iterdir())
             run("sh", ".starter/run-tests.sh", cwd=d, ok=True)
             self.assertEqual(sorted(p.name for p in (d / ".starter").iterdir()), before)
+
+    def test_a_file_in_the_top_folder_does_not_get_in_the_way(self):
+        code, out = self.outcome({"app.py": "x = 1\n", "api/requirements.txt": "", "api/app/main.py": "A = 1\n", "api/test_a.py": "from app.main import A\ndef test_a(): assert A\n"})
+        self.assertEqual(code, 0, out)
 
     def test_python(self):
         self.assertEqual(self.outcome({"backend/requirements.txt": "", "backend/a.py": "A = 1\n", "backend/test_a.py": "from backend.a import A\ndef test_a(): assert A\n"})[0], 0)

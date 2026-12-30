@@ -23,9 +23,12 @@ look() { # look <folder> <answer>
   [ "$code" -le 1 ]
 }
 look . "$work/now.json" || { cat "$work/messages" >&2; echo "::error::The package scan couldn't do its work, so nothing is known."; exit 1; }
-# If the scan can't read what was there before, every hole found now counts as new.
-if [ -n "$before" ]; then git worktree add --quiet --detach "$work/before" "$before"; fi
-if [ -z "$before" ] || ! look "$work/before" "$work/then.json"; then echo '{}' >"$work/then.json"; fi
+echo '{}' >"$work/then.json"
+if [ -n "$before" ]; then
+  git worktree add --quiet --detach "$work/before" "$before"
+  if look "$work/before" "$work/answer.json"; then mv "$work/answer.json" "$work/then.json"
+  else echo "The scan couldn't read what was there before, so every hole counts as new."; fi
+fi
 python3 - "$work/then.json" "$work/now.json" <<'EOF'
 import json, sys
 

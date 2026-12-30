@@ -5,11 +5,14 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
   # The top folder and the folders right below it. Add deeper ones yourself.
+  # Small updates come together in one pull request, big ones each in their own.
   - package-ecosystem: npm
     directories: ["/", "/*"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    groups: { small-updates: { update-types: [minor, patch] } }
   - package-ecosystem: pip
-    directories: ["/", "/*", "/.starter"] # .starter/tools.txt holds the code scanners
+    directories: ["/", "/*"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    groups: { small-updates: { update-types: [minor, patch] } }

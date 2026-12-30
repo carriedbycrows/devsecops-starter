@@ -505,7 +505,9 @@ class CheckChange(Case):
     def test_dependabot_s_updates_pass(self):
         def newer(text):
             return text.replace("# v7.0.1", "# v7.0.2").replace("actions/checkout@3d3c", "actions/checkout@4d3c")
-        self.check(0, {".github/workflows/checks.yml": newer, ".starter/tools.txt": lambda t: t.replace("ruff==0.", "ruff==1.")})
+        self.check(0, {".github/workflows/checks.yml": newer})
+        self.check(1, {".starter/tools.txt": lambda t: t.replace("ruff==0.", "ruff==1.")})  # the scanners change with a new version of the starter
+        self.assertNotIn("/.starter", (FILES / ".github/dependabot.yml").read_text())
 
     def test_a_removed_test_or_lint_command_fails(self):
         self.check(1, {"package.json": '{"scripts": {"lint": "eslint .", "build": "x"}}\n'}, says="test")

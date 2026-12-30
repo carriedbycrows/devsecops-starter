@@ -86,7 +86,8 @@ It doesn't make an app secure. In particular:
 - **Tests:** it finds npm, pnpm, pip and uv projects, in every folder. For Python it runs pytest or Django's own tests, Ruff, and mypy if you have settings for it. It checks that a test changed along with the code and that there aren't fewer than before, not that a test is good or was made easier. A test command that does nothing, such as `echo ok`, is green.
 - **Changes sent straight to `main`:** these are checked after they land, and not for missing tests or switched-off checks.
 - **The pull request that adds this starter** isn't judged by `safety-net.yml` yet. That starts when the file is on your main branch.
-- **Updates to the two downloaded scanners,** gitleaks and OSV-Scanner, come with a new version of this starter, not from Dependabot.
+- **Updates to the scanners themselves** come with a new version of this starter.
+- **GitHub's weekly package updates** show an error under Actions for the kind of package you don't use, npm or Python. It's harmless.
 
 ## What has been tried
 
@@ -94,7 +95,7 @@ It doesn't make an app secure. In particular:
 - **On GitHub (30 Dec 2026), in a private test project:** a small Next.js and FastAPI app with a login page went green in about a minute, without a false alarm. A pull request with one mistake for each check went red on every check. One that replaced the checks with `echo ok` was still red, because of `safety-net.yml`.
 - **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. Each had deleted tests or switched off a check.
 - **On a Mac (30 Dec 2026):** Claude unzipped and installed version 1 in about 25 seconds. Permissions were approved in advance, so time spent clicking Allow is not included.
-- **Not tried yet:** `protect-main.sh` against GitHub itself, only against a stand-in. Dependabot's weekly updates. A team using it on a real project.
+- **Not tried yet:** `protect-main.sh` against GitHub itself, only against a stand-in. A team using it on a real project.
 
 ## Licence
 

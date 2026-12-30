@@ -66,13 +66,13 @@ silenced=$(printf '%s\n' "$added" | drop "$made" | pick 'eslint-disable-|@ts-ign
 words=$(g log -1 --format=%B "$after" | pick '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]')
 [ -z "$words" ] || problem "These words in the last commit message make GitHub skip the other checks:" "$words"
 
-# 2. Changes to the checks themselves. New versions of the pinned tools, as Dependabot suggests them, are fine.
+# 2. Changes to the checks themselves. New versions of the pinned actions, as Dependabot suggests them, are fine.
 if g cat-file -e "$before:.starter/check-change.sh" 2>/dev/null; then
   edited=$(printf '%s\n' "$status" | awk -F'\t' '{ for (i = 2; i <= NF; i++) print $i }' | sort -u |
     pick '^(\.starter/|\.githooks/|\.claude/(settings\.json|hooks/)|\.github/workflows/(checks|safety-net)\.yml$|\.gitleaks\.toml$|\.gitleaksignore$|(\.github/)?zizmor\.ya?ml$)|(^|/)(osv-scanner\.toml|\.semgrepignore)$' |
     while IFS= read -r file; do
       lines=$(changed_lines +- -- "$file")
-      rest=$(printf '%s\n' "$lines" | drop '^\.github/workflows/(checks|safety-net)\.yml: *(- )?uses: [^ ]+@[0-9a-f]{40}( #.*)?$' | drop '^\.starter/tools\.txt: ')
+      rest=$(printf '%s\n' "$lines" | drop '^\.github/workflows/(checks|safety-net)\.yml: *(- )?uses: [^ ]+@[0-9a-f]{40}( #.*)?$')
       if [ -z "$lines" ] || [ -n "$rest" ]; then printf '%s\n' "$file"; fi
     done)
   [ -z "$edited" ] || problem "These files are the checks themselves, or tell them what to skip:" "$edited"

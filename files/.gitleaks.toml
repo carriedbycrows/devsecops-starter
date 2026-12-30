@@ -4,7 +4,7 @@ title = "Starter secret rules"
 [extend]
 useDefault = true
 
-# gitleaks alone lets an ordinary password through. This rule catches it.
+# gitleaks alone lets an ordinary password through. The four rules below catch it.
 [[rules]]
 id = "plain-password"
 description = "A password written straight into the code"
@@ -12,6 +12,40 @@ regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str
 secretGroup = 1
 keywords = ["password", "passwd", "pwd", "passphrase"]
 
-# "${DB_PASSWORD}" only points at a setting, so it is fine.
+[[rules]]
+id = "password-in-address"
+description = "A password inside a database or web address"
+regex = '''(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@"'`<>]*:([^\s@/"'`<>{}$]{3,})@[^\s/:"'`?]+'''
+secretGroup = 1
+keywords = ["://"]
+# A database on your own computer, or one that only other containers can reach.
 [[rules.allowlists]]
-regexes = ['''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''']
+regexTarget = "match"
+regexes = ['''@(localhost|127\.0\.0\.1|host|hostname|db|database|postgres|mysql|mongo|redis)$''']
+
+[[rules]]
+id = "password-as-fallback"
+description = "A password used when the real setting is missing"
+regex = '''(?i)(?:(?:password|passwd|pwd|passphrase)[a-z0-9_]*["'\])]*\s*(?:\|\||\?\?|\bor\b)|get(?:env)?\(\s*["'][a-z0-9_]*(?:password|passwd|pwd|passphrase)[a-z0-9_]*["']\s*,)\s*["'`]([^"'`\s]{6,})["'`]'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase"]
+
+[[rules]]
+id = "password-in-settings-file"
+description = "A password without quotes in a settings file"
+path = '''(?i)\.(ya?ml|ini|cfg|conf|properties|toml|env[^/]*)$'''
+regex = '''(?im)^[ \t-]*(?:export[ \t]+)?[\w.-]*(?:password|passwd|pwd|passphrase)[ \t]*[:=][ \t]*([^\s"'`#$<{\[|>&*!,][^\s"'`#,]{5,})[ \t]*\r?$'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase"]
+# Only letters is almost always a label or a translation.
+[[rules.allowlists]]
+regexes = ['''^[\p{L}_-]+$''']
+
+# Harmless text next to the word "password".
+[[allowlists]]
+targetRules = ["plain-password", "password-in-address", "password-as-fallback", "password-in-settings-file"]
+regexes = [
+  '''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''', # "${DB_PASSWORD}" only points at a setting
+  '''(?i)^(required|invalid|incorrect|missing|optional|hidden|visible|disabled|undefined|string|pass|((new|current|confirm|old|reset|forgot|your)[-_]?)?passw(or)?d)[.!:*]?$''',
+  '''(?i)^[a-z_-]*(password|login|auth|form|error|label)[a-z_-]*(\.[a-z_-]+)+$''', # a text's name, such as "auth.password.label"
+]

@@ -6,6 +6,7 @@ cmd=$(printf '%s' "$input" | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"(([
 [ -n "$cmd" ] || cmd=$input
 has() { printf '%s' "$cmd" | grep -Eiq -- "$1"; }
 option() { printf '%s' "$bare" | grep -Eq -- "$1"; }
+left() { printf '%s' "$rest" | grep -Eq -- "$1"; }
 block() { echo "Blocked by the starter's guard: $1" >&2; exit 2; }
 
 # Words inside quotes, such as a commit message, don't count as options.
@@ -19,7 +20,8 @@ option 'git[^|;&]* push[^|;&]* (--force|-[a-zA-Z]*f|\+[^ ])' && block "no force-
 if option '(^|[|;&( ])[ef]?grep[^|;&]* (-[a-zA-Z]*[rR]|--(dereference-)?recursive)' && ! has '--exclude=[^ ]*\.env'; then
   block "this search would also print .env files. Add --exclude='.env*'."
 fi
-# Harmless uses of the name: hiding .env from git, starting one from the example, and a plain commit message.
+
+# What is left when plain commit messages are taken out.
 rest=$cmd
 if has 'git[^|;&]* commit'; then
   rest=$(printf '%s' "$rest" | sed -E '
@@ -27,10 +29,22 @@ if has 'git[^|;&]* commit'; then
     s/ -[a-z]*m \\"[^"$`]*\\"//g
     s/ -[a-z]*m '"'[^']*'"'//g')
 fi
+rest=$(printf '%s' "$rest" | sed -E 's/\\n/;/g')
+
+# The safety files are changed with the Edit tool, which asks the person first.
+safety='([^;&|]*[] "'"'"'/=\\])?(\.claude|\.githooks|\.github|\.starter|\.gitleaks\.toml)([^A-Za-z0-9_-]|$)'
+writes='(rm|mv|cp|ln|tee|chmod|truncate|rsync|unlink|(sed|perl) [^;&|]*-[a-zA-Z]*i[^ ]*|git (rm|mv|checkout|restore))'
+if left "(^|[;&|( ])$writes $safety" || left ">[>|]? *[^ ;&|]*(\.claude|\.githooks|\.github|\.starter|\.gitleaks\.toml)([^A-Za-z0-9_-]|\$)"; then
+  block "change the safety files with the Edit tool, so the person is asked first."
+fi
+
+# Harmless uses of the name .env: hiding it from git, starting one from the example, loading it or looking whether it's there.
 rest=$(printf '%s' "$rest" | sed -E '
-  s/(echo|printf) (\\"|'"'"')?\.env[A-Za-z.*]*(\\{1,2}n)?(\\"|'"'"')? *>> *\.gitignore//g
-  s/cp (-n )?\.env\.example \.env(\.local)?( |;|&|\\n|$)/\3/g
+  s/(echo|printf) (\\"|'"'"')?\.env[A-Za-z.*]*(\\?;)?(\\"|'"'"')? *>> *\.gitignore//g
+  s/cp (-n )?\.env\.example \.env(\.local)?( |;|&|$)/\3/g
+  s/--env-file[= ]\.env[A-Za-z.]*//g
+  s/(ls|touch|test|\[)( -[a-zA-Z]+)* \.env[A-Za-z.]*( |;|&|$)/\3/g
   s/\.env\.example//g
   s/--exclude=[^ ]*//g')
-printf '%s' "$rest" | grep -Eq '(^|[^A-Za-z0-9_])\.env([^A-Za-z0-9_]|$)' && block "stay away from .env files. They hold secrets."
+left '(^|[^A-Za-z0-9_])\.env([^A-Za-z0-9_]|$)' && block "stay away from .env files. They hold secrets."
 exit 0

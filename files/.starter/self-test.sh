@@ -24,4 +24,5 @@ guard() { printf '{"tool_input":{"command":"%s"}}' "$1" | sh "$root/.claude/hook
 guard 'git status' || { echo "FAIL: Claude can't run a normal command" >&2; exit 1; }
 if guard 'git commit --no-verify -m x'; then echo "FAIL: Claude can skip the check" >&2; exit 1; fi
 if guard 'cat .env'; then echo "FAIL: Claude can print the secrets file" >&2; exit 1; fi
-echo "PASS: normal code goes through, the fake password is stopped, and Claude can't skip the check."
+if guard 'rm -rf .githooks'; then echo "FAIL: Claude can delete the check" >&2; exit 1; fi
+echo "PASS: normal code goes through, the fake password is stopped, and Claude's usual ways to skip or delete the check are blocked."

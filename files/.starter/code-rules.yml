@@ -1,0 +1,45 @@
+# Mistakes that apps built with AI often make, and that let strangers in. Semgrep reads these on GitHub.
+rules:
+  - id: secret-key-in-the-browser
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      A setting whose name starts like this is sent to every visitor's browser, and its name says it is secret.
+      Keep it on the server, and replace the key if the site has been online.
+    pattern-regex: \b(NEXT_PUBLIC|NUXT_PUBLIC|EXPO_PUBLIC|REACT_APP|VITE|PUBLIC)_[A-Z0-9_]*(SECRET|SERVICE_ROLE|PRIVATE_KEY)[A-Z0-9_]*
+    paths:
+      exclude: ["*.md", "code-rules.yml"]
+
+  - id: database-table-open-to-everyone
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      This table is created without row level security, so in Supabase anyone with the public key may read and
+      change it. Turn row level security on in the same file, and say who may see which rows.
+    pattern-regex: (?is)\A(?!.*enable\s+row\s+level\s+security).*?create\s+table
+    paths:
+      include: ["**/supabase/**/*.sql"]
+
+  - id: database-protection-switched-off
+    languages: [regex]
+    severity: ERROR
+    message: This switches off the rule that keeps people away from each other's data.
+    pattern-regex: (?i)disable\s+row\s+level\s+security
+    paths:
+      include: ["*.sql"]
+
+  - id: anyone-may-change-this-table
+    languages: [regex]
+    severity: ERROR
+    message: This lets anyone change every row in the table. Say who may, for example the row's owner.
+    pattern-regex: (?is)create\s+policy[^;]*\bfor\s+(all|insert|update|delete)\b[^;]*(using|check)\s*\(\s*true\s*\)
+    paths:
+      include: ["*.sql"]
+
+  - id: anyone-may-write-to-firebase
+    languages: [regex]
+    severity: ERROR
+    message: This lets anyone on the internet change the data. Say who may, for example the signed-in owner.
+    pattern-regex: (?i)allow\s+[a-z, ]*(write|create|update|delete)[a-z, ]*:\s*if\s+true|"\.write"\s*:\s*"?true
+    paths:
+      include: ["*.rules", "database.rules.json"]

@@ -12,32 +12,48 @@ permissions:
   contents: read
 
 jobs:
+  # protect-main.sh asks GitHub to require this job by its name, so keep the name.
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Passwords and keys
+      - name: What changed
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          sh .starter/install-scanner.sh
-          # A pull request or a push answers for the commits it adds. The Monday run scans every branch and all history.
+          # A pull request or a push answers for what it adds. Empty means: check everything.
+          before=
           case "$EVENT" in
-            pull_request) history=HEAD^1..HEAD ;;
-            push) if git cat-file -e "$BEFORE^{commit}"; then history="$BEFORE..HEAD"; else history=HEAD; fi ;;
-            *) history=--all ;;
+            pull_request) before=$(git rev-parse HEAD^1) ;;
+            push) if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then before=$BEFORE; fi ;;
           esac
+          echo "CHANGED_SINCE=$before" >> "$GITHUB_ENV"
+      - name: Passwords and keys
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          sh .starter/install-scanner.sh
+          if [ -n "$CHANGED_SINCE" ]; then history="$CHANGED_SINCE..HEAD"
+          elif [ "$EVENT" = push ]; then history=HEAD
+          else history=--all; fi
           .starter/bin/gitleaks git --redact --verbose --no-banner --config .gitleaks.toml --log-opts="$history" .
           # The files as they are now, which also catches a password added while merging.
           .starter/bin/gitleaks dir --redact --verbose --no-banner --config .gitleaks.toml .
       - name: The alarm still works
         if: ${{ !cancelled() }}
         run: sh .starter/self-test.sh
+      - name: No weakened checks, and tests with the code
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: |
+          # The main branch's copy is the judge, so a change can't loosen the rule it is judged by.
+          judge="$RUNNER_TEMP/check-change.sh"
+          git show "$CHANGED_SINCE:.starter/check-change.sh" > "$judge" 2>/dev/null || cp .starter/check-change.sh "$judge"
+          sh "$judge" "$CHANGED_SINCE" HEAD
       - name: Packages with known security holes
         if: ${{ !cancelled() }}
         run: |
@@ -45,6 +61,21 @@ jobs:
           echo "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
           "$RUNNER_TEMP/osv-scanner" scan source --allow-no-lockfiles -r .
-      - name: Tests
+      - name: Install the code scanners
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv .starter/venv/tools
+          .starter/venv/tools/bin/pip install -q --disable-pip-version-check --require-hashes -r .starter/tools.txt
+      - name: Unsafe code
+        if: ${{ !cancelled() }}
+        run: |
+          # Semgrep's own rules are fetched while this runs. A problem that was already there doesn't stop
+          # a new change. Monday's run shows them all.
+          .starter/venv/tools/bin/semgrep scan --config p/default --config .starter/code-rules.yml --metrics=off \
+            --error --exclude .starter ${CHANGED_SINCE:+--baseline-commit "$CHANGED_SINCE"} .
+      - name: Unsafe GitHub setup
+        if: ${{ !cancelled() }}
+        run: .starter/venv/tools/bin/zizmor --offline --no-progress --min-severity medium .github
+      - name: The project's own tests, lint and type checks
         if: ${{ !cancelled() }}
         run: sh .starter/run-tests.sh

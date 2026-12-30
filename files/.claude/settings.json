@@ -21,10 +21,24 @@
       "Edit(/.githooks/**)",
       "Edit(/.github/**)",
       "Edit(/.starter/**)",
-      "Edit(/.gitleaks.toml)"
+      "Edit(/.gitleaks.toml)",
+      "Edit(/.gitleaksignore)",
+      "Edit(**/.semgrepignore)",
+      "Edit(**/osv-scanner.toml)",
+      "Edit(/zizmor.yml)",
+      "Edit(/.husky/pre-commit)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)"
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR\"/.starter/is-on.sh || true" }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",

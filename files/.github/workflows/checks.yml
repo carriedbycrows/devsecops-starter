@@ -11,30 +11,48 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request stops the run it replaces.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# A pull request or a push answers for what it adds, so an old problem never blocks new work.
+# The Monday run, and one you start by hand, looks at everything.
 jobs:
+  # protect-main.sh asks GitHub to require this job by its name, so keep the name.
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Passwords and keys
+      - name: What changed
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          sh .starter/install-scanner.sh
-          # A pull request or a push answers for the commits it adds. The Monday run scans every branch and all history.
+          before= # Empty means: look at everything
           case "$EVENT" in
-            pull_request) history=HEAD^1..HEAD ;;
-            push) if git cat-file -e "$BEFORE^{commit}"; then history="$BEFORE..HEAD"; else history=HEAD; fi ;;
-            *) history=--all ;;
+            pull_request) before=$(git rev-parse HEAD^1) ;;
+            push) if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then before=$BEFORE; fi ;;
           esac
-          .starter/bin/gitleaks git --redact --verbose --no-banner --config .gitleaks.toml --log-opts="$history" .
-          # The files as they are now, which also catches a password added while merging.
-          .starter/bin/gitleaks dir --redact --verbose --no-banner --config .gitleaks.toml .
+          echo "CHANGED_SINCE=$before" >> "$GITHUB_ENV"
+      - name: Passwords and keys
+        env:
+          GIT_ATTR_SOURCE: 4b825dc642cb6eb9a060e54bf8d69288fbee4904 # Git's empty folder, so .gitattributes can't hide a file
+        run: |
+          sh .starter/install-scanner.sh
+          look() { .starter/bin/gitleaks "$@" --redact --verbose --no-banner --config .gitleaks.toml .; }
+          if [ -n "$CHANGED_SINCE" ]; then
+            look git --log-opts="$CHANGED_SINCE..HEAD"
+            # The whole change at once, which also shows a password added while merging.
+            look git --log-opts="-m --first-parent $CHANGED_SINCE..HEAD"
+          else
+            look git --log-opts=--all
+            look dir
+          fi
       - name: The alarm still works
         if: ${{ !cancelled() }}
         run: sh .starter/self-test.sh
@@ -44,7 +62,26 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.6.0/osv-scanner_linux_amd64
           echo "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/osv-scanner"
-          "$RUNNER_TEMP/osv-scanner" scan source --allow-no-lockfiles -r .
-      - name: Tests
+          sh .starter/check-packages.sh "$RUNNER_TEMP/osv-scanner" "$CHANGED_SINCE"
+      - name: Install the code scanners
         if: ${{ !cancelled() }}
-        run: sh .starter/run-tests.sh
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install -q --disable-pip-version-check --require-hashes -r .starter/tools.lock
+      - name: Unsafe code
+        if: ${{ !cancelled() }}
+        run: |
+          # Semgrep's own rules are fetched while this runs.
+          "$RUNNER_TEMP/tools/bin/semgrep" scan --config p/default --config .starter/code-rules.yml --metrics=off \
+            --error --exclude .starter ${CHANGED_SINCE:+--baseline-commit "$CHANGED_SINCE"} .
+      - name: Unsafe GitHub setup
+        if: ${{ !cancelled() }}
+        run: sh .starter/check-github.sh "$RUNNER_TEMP/tools/bin/zizmor" "$CHANGED_SINCE"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ !cancelled() && hashFiles('.nvmrc') != '' }}
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: The project's own tests, lint and type checks
+        if: ${{ !cancelled() }}
+        run: STARTER_TOOLS="$RUNNER_TEMP/tools/bin" sh .starter/run-tests.sh

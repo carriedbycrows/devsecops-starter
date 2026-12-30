@@ -4,14 +4,128 @@ title = "Starter secret rules"
 [extend]
 useDefault = true
 
-# gitleaks alone lets an ordinary password through. This rule catches it.
+# gitleaks alone lets an ordinary password through. The rules below catch it.
 [[rules]]
 id = "plain-password"
 description = "A password written straight into the code"
-regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*["'`]([^"'`\s]{6,})["'`]'''
+regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*\\?["'`]([^"'`\s]{6,}?)\\?["'`]'''
 secretGroup = 1
 keywords = ["password", "passwd", "pwd", "passphrase"]
 
-# "${DB_PASSWORD}" only points at a setting, so it is fine.
+[[rules]]
+id = "plain-secret"
+description = "A secret or short-named password written straight into the code"
+regex = '''(?i)\b(?:[a-z0-9_]*secret(?:_?key)?|(?:[a-z0-9]+_)?pass)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*\\?["'`]([^"'`\s]{8,}?)\\?["'`]'''
+secretGroup = 1
+keywords = ["secret", "pass"]
+# Without a digit it is almost always a name or a label.
 [[rules.allowlists]]
-regexes = ['''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''']
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-in-address"
+description = "A password inside a database or web address"
+regex = '''(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@"'`<>]*:([^\s@/"'`<>{}$]{3,})@[^\s/:"'`?]+'''
+secretGroup = 1
+keywords = ["://"]
+# A database on your own computer, or one that only other containers can reach.
+[[rules.allowlists]]
+regexTarget = "match"
+regexes = ['''@(localhost|127\.0\.0\.1|host|hostname|db|database|postgres|mysql|mongo|redis)$''']
+
+[[rules]]
+id = "password-as-fallback"
+description = "A password used when the real setting is missing"
+regex = '''(?i)(?:(?:password|passwd|pwd|passphrase)[a-z0-9_]*["'\])]*\s*(?:\|\||\?\?|\bor\b)|get(?:env)?\(\s*["'][a-z0-9_]*(?:password|passwd|pwd|passphrase)[a-z0-9_]*["']\s*,)\s*["'`]([^"'`\s]{6,})["'`]'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase"]
+
+[[rules]]
+id = "secret-as-fallback"
+description = "A secret used when the real setting is missing"
+regex = '''(?i)(?:secret[a-z0-9_]*["'\])]*\s*(?:\|\||\?\?|\bor\b)|get(?:env)?\(\s*["'][a-z0-9_]*secret[a-z0-9_]*["']\s*,)\s*["'`]([^"'`\s]{8,})["'`]'''
+secretGroup = 1
+keywords = ["secret"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-as-shell-default"
+description = "A password after :- in a settings file or script"
+regex = '''(?i)\$\{[a-z0-9_]*(?:password|passwd|pwd|passphrase|secret)[a-z0-9_]*:?[-=]([^}\s"']{6,})\}'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase", "secret"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-in-connection-string"
+description = "A password inside a database's connection text, such as Server=...;Password=...;"
+regex = '''(?i)=[^;"'=]*;\s*(?:password|pwd)\s*=\s*([^;"'\s(){}$<%]{6,})[;"']'''
+secretGroup = 1
+keywords = ["password", "pwd"]
+[[rules.allowlists]]
+regexes = ['''^[^0-9]+$''']
+
+[[rules]]
+id = "password-in-sql"
+description = "A database user's password written into a file"
+regex = '''(?i)(?:\b(?:create|alter)\s+(?:user|role)\b[^;]*?\bpassword|\bidentified\s+(?:with\s+\S+\s+)?by)\s+'([^'\s]{6,})[']'''
+secretGroup = 1
+keywords = ["password", "identified"]
+
+[[rules]]
+id = "password-in-settings-file"
+description = "A password without quotes in a settings file or script"
+path = '''(?i)\.(ya?ml|ini|cfg|conf|properties|toml|sh|bash|zsh|env[^/]*)$|(^|/)Dockerfile[^/]*$'''
+regex = '''(?im)^[ \t-]*(?:(?:export|ENV|ARG)[ \t]+)?[\w.-]*(?:password|passwd|pwd|passphrase)[ \t]*[:=][ \t]*([^\s"'`#$<{\[|>&*!,(][^\s"'`#,]{5,})[ \t]*(?:[ \t]#[^\n]*)?\r?$'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase"]
+# Only letters is almost always a label or a translation.
+[[rules.allowlists]]
+regexes = ['''^[\p{L}_-]+$''']
+
+[[rules]]
+id = "secret-in-settings-file"
+description = "A secret without quotes in a settings file or script"
+path = '''(?i)\.(ya?ml|ini|cfg|conf|properties|toml|sh|bash|zsh|env[^/]*)$|(^|/)Dockerfile[^/]*$'''
+regex = '''(?im)^[ \t-]*(?:(?:export|ENV|ARG)[ \t]+)?(?:[\w.-]*secret(?:[_-]?key)?|(?:[\w.-]*[_.-])?pass)[ \t]*[:=][ \t]*([^\s"'`#$<{\[|>&*!,(][^\s"'`#,]{7,})[ \t]*(?:[ \t]#[^\n]*)?\r?$'''
+secretGroup = 1
+keywords = ["secret", "pass"]
+[[rules.allowlists]]
+regexes = [
+  '''^[^0-9]+$''',
+  '''^(arn:|op://|vault:|projects/|/run/secrets/)''', # where the secret is kept, not the secret
+  '''(?i)^(test|ci|dev|local)[_-][\w-]*$''', # made up for a test run
+]
+
+# Harmless text next to the word "password".
+[[allowlists]]
+targetRules = [
+  "plain-password", "plain-secret", "password-in-address", "password-as-fallback", "secret-as-fallback", "password-as-shell-default",
+  "password-in-connection-string", "password-in-sql", "password-in-settings-file", "secret-in-settings-file",
+]
+regexes = [
+  '''(?i)^(your|change|replace|insert|enter|example|sample|dummy|fake)[_-][\w-]*$''', # "change-me-to-32-characters"
+  '''^[<\[{(]+[\w -]+[>\]})]+$''', # "<password>" and "[YOUR-PASSWORD]" show where one goes
+  '''^\$\{[A-Za-z0-9_.]+\}/[A-Za-z0-9/_.-]*$''', # an address, such as `${base}/auth/reset`
+  '''^[a-z]*\[[a-z-]+=$''', # looks for a field on a page, such as input[name="password"]
+  '''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''', # "${DB_PASSWORD}" only points at a setting
+  '''(?i)^(required|invalid|incorrect|missing|optional|hidden|visible|disabled|undefined|string|pass)[.!:*]?$''',
+  '''(?i)^[a-z/_.:*!-]*passw(or)?d[a-z/_.:*!-]*$''', # "current-password", "/forgot-password", "auth.password.label"
+  '''^/[A-Za-z/_-]*$''', # an address inside the app, such as "/auth/reset"
+]
+
+# One word with a capital letter in a text or translation file is a label, such as "Lösenord".
+[[allowlists]]
+targetRules = ["plain-password"]
+condition = "AND"
+paths = ['''\.(json|ya?ml|arb)$''', '''(?i)(^|/)(locales?|i18n|lang|translations|messages)/''']
+regexes = ['''^\p{Lu}\p{Ll}+$''']
+
+# Made-up passwords in tests.
+[[allowlists]]
+targetRules = ["plain-password", "plain-secret", "password-in-settings-file"]
+condition = "AND"
+paths = ['''(^|/)(tests?|__tests__|specs?|e2e|cypress|fixtures)/''', '''(^|/)(test_|conftest)[^/]*$''', '''[._-](test|spec)\.[a-z]+$''']
+regexes = ['''(?i)^(test|fake|dummy|example|sample|wrong|invalid|pass)[\w!-]*$''']

@@ -848,6 +848,32 @@ class GitHubSetup(Case):
         self.assertNotIn("${{", text.split("run: |")[1])
         self.assertNotIn("secrets.", text)
 
+    def test_a_reason_given_in_another_change_does_not_count(self):
+        """The judge's own steps, as GitHub runs them, against a stand-in for GitHub."""
+        d = self.folder()
+        git("init", "-q", "-b", "main", cwd=d)
+        shutil.copytree(FILES, d, dirs_exist_ok=True)
+        git("add", "-A", cwd=d)
+        git("commit", "-qm", "start", cwd=d)
+        git("switch", "-qc", "change", cwd=d)
+        self.write(d, {".semgrepignore": "src/\n"})
+        git("add", "-A", cwd=d)
+        git("commit", "-qm", "look away", cwd=d)
+        git("switch", "-q", "main", cwd=d)
+        self.write(d, {".gitleaks.toml": "\n"})
+        git("commit", "-qam", "other\n\nCheck-exception: a reason for something else", cwd=d)
+        git("switch", "-q", "change", cwd=d)
+        git("merge", "-q", "--no-edit", "main", cwd=d)
+        git("update-ref", "refs/pull/1/head", "change", cwd=d)
+        git("switch", "-q", "main", cwd=d)
+        git("clone", "-q", str(d), str(d / "copy"), cwd=d)
+        lines = (FILES / ".github/workflows/safety-net.yml").read_text().split("run: |\n")[1].splitlines()
+        env = {"TOKEN": "x", "NUMBER": "1", "INTO": "main", "HEAD": git("rev-parse", "change", cwd=d).stdout.strip()}
+        r = run("bash", "-ec", "\n".join(line.strip() for line in lines), cwd=d / "copy", env=env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(".semgrepignore", r.stdout)
+        self.assertNotIn(".gitleaks.toml", r.stdout)
+
     def test_every_action_and_download_is_pinned(self):
         text = "".join(p.read_text() for p in (FILES / ".github/workflows").iterdir())
         for line in text.splitlines():

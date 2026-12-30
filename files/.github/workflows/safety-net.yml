@@ -24,9 +24,11 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.number }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          INTO: ${{ github.event.pull_request.base.ref }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           key=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           git -c "http.extraheader=AUTHORIZATION: basic $key" fetch --quiet origin "refs/pull/$NUMBER/head"
-          sh .starter/check-change.sh "$(git merge-base "$BASE" "$HEAD")" "$HEAD"
+          # From where the main branch is now. The commit that GitHub names as the start can be an older one,
+          # and then reasons given in other pull requests would count for this one too.
+          sh .starter/check-change.sh "$(git merge-base "origin/$INTO" "$HEAD")" "$HEAD"

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs before every commit and stops it if a secret is about to be saved.
+root=$(git rev-parse --show-toplevel) || exit 1
+scanner="$root/.starter/bin/gitleaks"
+if [ ! -x "$scanner" ]; then
+  echo "STOPPED: the secret scanner is missing. Run: sh .starter/install-scanner.sh" >&2
+  exit 1
+fi
+# Colour codes in git's output would hide secrets from the scanner.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=color.diff GIT_CONFIG_VALUE_1=false
+if ! "$scanner" git --pre-commit --staged --redact --no-banner --log-level error --verbose --config "$root/.gitleaks.toml" "$root"; then
+  echo "" >&2
+  echo "STOPPED: this commit contains a password or key. Take it out of the code first." >&2
+  exit 1
+fi

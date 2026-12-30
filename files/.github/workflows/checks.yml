@@ -1,0 +1,50 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "23 5 * * 1" # Every Monday, because safe packages can become unsafe later
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Passwords and keys
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          sh .starter/install-scanner.sh
+          # A pull request or a push answers for the commits it adds. The Monday run scans every branch and all history.
+          case "$EVENT" in
+            pull_request) history=HEAD^1..HEAD ;;
+            push) if git cat-file -e "$BEFORE^{commit}"; then history="$BEFORE..HEAD"; else history=HEAD; fi ;;
+            *) history=--all ;;
+          esac
+          .starter/bin/gitleaks git --redact --verbose --no-banner --config .gitleaks.toml --log-opts="$history" .
+          # The files as they are now, which also catches a password added while merging.
+          .starter/bin/gitleaks dir --redact --verbose --no-banner --config .gitleaks.toml .
+      - name: The alarm still works
+        if: ${{ !cancelled() }}
+        run: sh .starter/self-test.sh
+      - name: Packages with known security holes
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v2.6.0/osv-scanner_linux_amd64
+          echo "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" scan source --allow-no-lockfiles -r .
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: sh .starter/run-tests.sh

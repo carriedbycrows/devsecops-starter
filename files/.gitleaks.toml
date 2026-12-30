@@ -1,0 +1,17 @@
+title = "Starter secret rules"
+
+# Everything gitleaks already knows: API keys, tokens, private keys.
+[extend]
+useDefault = true
+
+# gitleaks alone lets an ordinary password through. This rule catches it.
+[[rules]]
+id = "plain-password"
+description = "A password written straight into the code"
+regex = '''(?i)(?:password|passwd|pwd|passphrase)["']?\]?\s*(?::\s*(?:string|str)\s*)?(?::=|=>|[:=])\s*["'`]([^"'`\s]{6,})["'`]'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd", "passphrase"]
+
+# "${DB_PASSWORD}" only points at a setting, so it is fine.
+[[rules.allowlists]]
+regexes = ['''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''']

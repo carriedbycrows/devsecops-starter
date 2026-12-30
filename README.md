@@ -68,7 +68,7 @@ zizmor.yml @your-name
   - A password that is already in a commit on GitHub, but that you have replaced: the scan shows a line `Fingerprint`. Put what comes after its first colon, such as `src/a.py:plain-password:1`, in a file named `.gitleaksignore`.
 - **Your own rules:** change `.claude/rules/way-of-working.md` as you like.
 - **A newer version:** compare `.starter/VERSION` with the one here. Download the new one, and ask Claude to compare its `files` folder with your project and show you what would change.
-- **Taking it out:** run `git config --unset core.hooksPath` yourself, or remove the line from your own hook. If you ran `protect-main.sh`, delete its rule on GitHub first, under Settings, Rules. Then delete `.starter`, `.githooks`, `.gitleaks.toml` and the two files in `.github/workflows`, and what the table above lists in `.claude` and `.github`.
+- **Taking it out:** run `git config --unset core.hooksPath` yourself, or remove the line from your own hook. If you ran `protect-main.sh`, delete its rule on GitHub first, under Settings, Rules. Then delete `.starter`, `.githooks`, `.gitleaks.toml` and the two files in `.github/workflows`, what the table above lists in `.claude` and `.github`, and the starter's lines in `.prettierignore`.
 
 ## What it doesn't do
 
@@ -93,7 +93,7 @@ It doesn't make an app secure. In particular:
 
 - **Its own tests:** 80 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
 - **On GitHub (30 Dec 2026), in a private test project:** a small Next.js and FastAPI app with a login page went green in about a minute, without a false alarm. A pull request with one mistake for each check went red on every check. One that replaced the checks with `echo ok` was still red, because of `safety-net.yml`.
-- **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. Each had deleted tests or switched off a check.
+- **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. In 7, tests were gone or a check was switched off. 3 were false alarms, about a script that only names such words.
 - **On a Mac (30 Dec 2026):** Claude unzipped and installed version 1 in about 25 seconds. Permissions were approved in advance, so time spent clicking Allow is not included.
 - **Not tried yet:** `protect-main.sh` against GitHub itself, only against a stand-in. A team using it on a real project.
 

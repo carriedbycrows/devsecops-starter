@@ -40,6 +40,8 @@ jobs:
           esac
           echo "CHANGED_SINCE=$before" >> "$GITHUB_ENV"
       - name: Passwords and keys
+        env:
+          GIT_ATTR_SOURCE: 4b825dc642cb6eb9a060e54bf8d69288fbee4904 # Git's empty folder, so .gitattributes can't hide a file
         run: |
           sh .starter/install-scanner.sh
           look() { .starter/bin/gitleaks "$@" --redact --verbose --no-banner --config .gitleaks.toml .; }
@@ -64,17 +66,17 @@ jobs:
       - name: Install the code scanners
         if: ${{ !cancelled() }}
         run: |
-          python3 -m venv .starter/venv/tools
-          .starter/venv/tools/bin/pip install -q --disable-pip-version-check --require-hashes -r .starter/tools.txt
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install -q --disable-pip-version-check --require-hashes -r .starter/tools.txt
       - name: Unsafe code
         if: ${{ !cancelled() }}
         run: |
           # Semgrep's own rules are fetched while this runs.
-          .starter/venv/tools/bin/semgrep scan --config p/default --config .starter/code-rules.yml --metrics=off \
+          "$RUNNER_TEMP/tools/bin/semgrep" scan --config p/default --config .starter/code-rules.yml --metrics=off \
             --error --exclude .starter ${CHANGED_SINCE:+--baseline-commit "$CHANGED_SINCE"} .
       - name: Unsafe GitHub setup
         if: ${{ !cancelled() }}
-        run: sh .starter/check-github.sh "$PWD/.starter/venv/tools/bin/zizmor" "$CHANGED_SINCE"
+        run: sh .starter/check-github.sh "$RUNNER_TEMP/tools/bin/zizmor" "$CHANGED_SINCE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: ${{ !cancelled() && hashFiles('.nvmrc') != '' }}
         with:
@@ -82,4 +84,4 @@ jobs:
           package-manager-cache: false
       - name: The project's own tests, lint and type checks
         if: ${{ !cancelled() }}
-        run: sh .starter/run-tests.sh
+        run: STARTER_TOOLS="$RUNNER_TEMP/tools/bin" sh .starter/run-tests.sh

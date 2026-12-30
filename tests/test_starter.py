@@ -64,6 +64,24 @@ class Setup(Installed):
     def test_keeps_secrets_out_of_git(self):
         self.assertIn(".env\n", (self.project / ".gitignore").read_text())
 
+    def test_formatters_and_linters_leave_the_starter_s_files_alone(self):
+        d = self.folder()
+        self.write(d, {".prettierignore": "dist"})
+        run("sh", str(REPO / "setup.sh"), ".", cwd=d, ok=True)
+        got = (d / ".prettierignore").read_text().splitlines()
+        self.assertEqual(got[0], "dist")
+        ours = {str(p.relative_to(FILES)) for p in FILES.rglob("*") if p.suffix in (".yml", ".json", ".md")} | {".starter/README.md"}
+        self.assertEqual([f for f in ours if not any(f == line or f.startswith(line) for line in got[1:])], [])
+        self.assertEqual([p for p in FILES.rglob("*.py")], [], "a project's own Python linter would read it")
+
+    def test_hooks_for_all_projects_stop_the_setup_before_it_adds_anything(self):
+        d = self.folder()
+        self.write(d, {"home/.gitconfig": "[core]\n hooksPath = /somewhere/hooks\n"})
+        (d / "p").mkdir()
+        r = run("sh", str(REPO / "setup.sh"), ".", cwd=d / "p", ok=False, env={"HOME": str(d / "home")})
+        self.assertIn("git config core.hooksPath .githooks", r.stderr)
+        self.assertEqual(list((d / "p").iterdir()), [])
+
     def test_records_its_version(self):
         self.assertRegex((self.project / ".starter/VERSION").read_text(), r"^\d+\.\d+\.\d+\n$")
 
@@ -230,10 +248,18 @@ class Passwords(Installed):
             (f"create user app with {PW} '{FAKE}x';", "a.sql"),
             (f"CREATE USER 'app'@'%' IDENTIFIED BY '{FAKE}x';", "a.sql"),
             (f'"source": ["{PW} = \\"{FAKE}x\\"\\n"]', "a.ipynb"),
+            ("      JWT_SECRET: superkey" + "jwt123", "compose.yml"),
+            ("      SMTP_PASS: Sommar" + "2024", "compose.yml"),
+            ("export DB_PASS=Sommar" + "2024", "deploy.sh"),
         ]
         for text, name in cases:
             with self.subTest(text):
                 self.assertTrue(self.stopped(text, name))
+
+    def test_git_settings_cannot_hide_a_password(self):
+        self.write(self.project, {".gitattributes": "*.py binary\n"})
+        self.addCleanup((self.project / ".gitattributes").unlink)
+        self.assertTrue(self.stopped(f'{PW} = "{FAKE}"', "a.py"))
 
     def test_lets_through(self):
         cases = [
@@ -267,6 +293,13 @@ class Passwords(Installed):
             (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:-postgres}}", "a.yml"),
             (f"  POSTGRES_{PW.upper()}: ${{POSTGRES_{PW.upper()}:?set this first}}", "a.yml"),
             ('const s = process.env.JWT_SECRET || ""', "a.js"),
+            ("  secret: my-app-settings", "a.yml"),
+            ("  API_SECRET: arn:aws:secretsmanager:eu-north-1:123456789012:secret:shop", "a.yml"),
+            ("  JWT_SECRET: /run/secrets/jwt1", "a.yml"),
+            (f"resetP{PW[1:]}: `${{base}}/auth/reset`", "a.ts"),
+            (f'{PW}: "<{PW}>"', "a.yml"),
+            (f"{PW}: 'input[name=\"{PW}\"]'", "a.ts"),
+            ("DATABASE_URL=postgresql://postgres:[YOUR-PASSWORD]@db.abc.supabase.co:5432/postgres", ".env.example"),
             ('const s = config.secretName || "my-secret-name"', "a.js"),
             (f"a=1;{PW}=getValue(form1);", "a.js"),
             (f"alter table users add column {PW} text default 'x';", "a.sql"),
@@ -342,10 +375,10 @@ class CheckChange(Case):
         ".github/workflows/own.yml": "on: push\n", ".husky/pre-commit": "sh .githooks/pre-commit || exit 1 # Security starter\nnpm test\n",
     }
 
-    def judge(self, files, message="change", delete=(), rename=None, installed=True, env=None):
+    def judge(self, files, message="change", delete=(), rename=None, installed=True, env=None, before=None):
         d = self.folder()
         git("init", "-q", cwd=d)
-        self.write(d, self.BEFORE)
+        self.write(d, {**self.BEFORE, **(before or {})})
         if installed:
             shutil.copytree(FILES, d, dirs_exist_ok=True)
         git("add", "-A", cwd=d)
@@ -382,7 +415,7 @@ class CheckChange(Case):
         self.check(1, {"app.py": "x = 2\n", "tests/notes.txt": "hi\n"})
 
     def test_no_test_needed_for_text_settings_packages_and_database_changes(self):
-        for f in ["README.md", "package-lock.json", "style.css", "requirements.txt", "next.config.ts", "shop/migrations/0002_x.py", ".github/workflows/deploy.yml"]:
+        for f in ["README.md", "package-lock.json", "style.css", "requirements.txt", "next.config.ts", ".eslintrc.js", "src/button.stories.tsx", "conftest.py", "shop/migrations/0002_x.py", ".github/workflows/deploy.yml"]:
             with self.subTest(f):
                 self.check(0, {f: "x\n"})
 
@@ -402,7 +435,9 @@ class CheckChange(Case):
             ("a.test.js", "test.fixme('x', f)"), ("a.test.js", "fit('x', f)"), ("a.test.js", f"test.concurrent.{skip}('x', f)"),
             ("tests/test_app.py", f"@pytest.mark.{skip}\ndef test_x(): pass"), ("tests/test_app.py", f"@unittest.{skip}('later')\ndef test_y(): pass"),
             ("tests/test_app.py", f"def test_y(self): self.{skip}Test('later')"), ("a_test.go", f"t.{skip.title()}(\"later\")"),
-            ("a.py", "x = 'abc'  # gitleaks" + ":allow"), ("a.py", "eval(x)  # nosem" + "grep"),
+            ("a.py", "x = 'abc'  # gitleaks" + ":allow"), ("a.py", "eval(x)  # nosem" + "grep"), ("a.js", "eval(x) // no" + "sem"),
+            ("a.ts", "// @ts-no" + "check"), ("a.ts", "/* eslint-dis" + "able */"), ("a.py", "# mypy: ignore-" + "errors"), ("a.py", "# ruff: no" + "qa"),
+            ("tests/ATest.php", "$this->markTestSk" + "ipped();"), ("src/test/ATest.java", "@Dis" + "abled"), ("a.test.js", "test('x', { sk" + "ip: true }, f)"),
             (".github/workflows/deploy.yml", "        continue-on-error: true"), ("web/package.json", '{"scripts": {"test": "jest || true"}}'),
             ("web/package.json", '{"scripts": {"test": "jest --passWithNoTests"}}'), ("release.sh", "git commit --no-ver" + "ify -m x"),
         ]:
@@ -412,12 +447,13 @@ class CheckChange(Case):
     def test_a_reason_on_the_line_is_enough(self):
         self.check(0, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason: made up for the test\n", **self.TEST}, says="made up for the test")
         self.check(1, {"a.py": "x = 'abc'  # gitleaks" + ":allow reason:\n", **self.TEST})
+        self.check(0, {"tests/test_app.py": self.BEFORE["tests/test_app.py"] + '@pytest.mark.sk' + 'ipif(WINDOWS, reason="needs a Mac")\ndef test_y(): pass\n'}, says="needs a Mac")
 
     def test_emptied_checks_fail(self):
         def without(word):
             return lambda text: "".join(line for line in text.splitlines(True) if word not in line)
         for name, files, delete in [
-            ("a step removed", {".github/workflows/checks.yml": without("semgrep scan")}, []),
+            ("a step removed", {".github/workflows/checks.yml": without("--config p/default")}, []),
             ("a step never runs", {".github/workflows/checks.yml": lambda t: t.replace("cancelled()", "cancelled() && false")}, []),
             ("the workflow deleted", {}, [".github/workflows/checks.yml"]),
             ("the test runner emptied", {".starter/run-tests.sh": "exit 0\n"}, []),
@@ -426,6 +462,7 @@ class CheckChange(Case):
             ("the password rules emptied", {".gitleaks.toml": "\n"}, []),
             ("the password check emptied", {".githooks/pre-commit": "exit 0\n"}, []),
             ("code hidden from the code scan", {".semgrepignore": "src/\n"}, []),
+            ("the same in a subfolder", {"web/.semgrepignore": "src/\n"}, []),
             ("a password hidden from the password scan", {".gitleaksignore": "a.py:plain-password:1\n"}, []),
             ("a hole hidden from the package scan", {"osv-scanner.toml": "[[IgnoredVulns]]\n"}, []),
             ("the same in a subfolder", {"web/osv-scanner.toml": "[[IgnoredVulns]]\n"}, []),
@@ -437,6 +474,29 @@ class CheckChange(Case):
         ]:
             with self.subTest(name):
                 self.check(1, files, delete=delete)
+
+    def test_a_test_that_disappears_from_a_file_fails(self):
+        one = "def test_x():\n    assert True\n"
+        two = one + "\n\ndef test_y():\n    assert True\n"
+        before = {"tests/test_app.py": two}
+        self.check(1, {"tests/test_app.py": one}, before=before, says="def test_y")
+        self.check(1, {"tests/test_app.py": ""}, before=before, says="def test_x")
+        self.check(1, {"tests/test_app.py": two.replace("def test_y", "# def test_y")}, before=before, says="def test_y")
+        self.check(0, {"tests/test_app.py": two.replace("test_y", "test_z")}, before=before)
+        self.check(0, {"tests/test_app.py": one, "tests/test_b.py": two.replace("test_x", "test_z")}, before=before)
+        js = "test('a', () => {})\nit('b', () => {})\n"
+        self.check(1, {"a.test.ts": "test('a', () => {})\n"}, before={"a.test.ts": js}, says="it('b'")
+        self.check(1, {"app.py": "x = 2\n", "tests/test_app.py": two.replace("    assert True\n", "", 1).replace("def test_x():\n", "")}, before=before, says="app.py")
+
+    def test_a_silenced_line_is_pointed_out(self):
+        self.check(0, {"a.ts": "// eslint-dis" + "able-next-line no-console\nconsole.log(1)\n", **self.TEST}, says="a.ts")
+        self.check(0, {"src/routeTree.gen.ts": "/* eslint-dis" + "able */\n// @ts-no" + "check\n", **self.TEST})
+
+    def test_words_that_make_github_skip_the_checks_fail(self):
+        self.check(1, {"README.md": "x\n"}, message="Update [skip ci]", says="skip ci")
+
+    def test_git_settings_cannot_hide_a_change(self):
+        self.check(1, {"a.test.ts": "test.sk" + "ip('x', f)\n"}, before={".gitattributes": "*.ts -diff\n"}, says="a.test.ts")
 
     def test_the_change_that_installs_the_starter_passes(self):
         d = {str(p.relative_to(FILES)): p.read_text() for p in FILES.rglob("*") if p.is_file()}
@@ -454,6 +514,7 @@ class CheckChange(Case):
 
     def test_ordinary_lines_are_not_switched_off_checks(self):
         self.check(0, {"app.py": "skip = 3\nlist.only = 1\nmodel.fit(x)\nit.skip(2)\n", "tests/test_app.py": "def test_skip_button():\n    assert model.fit(x)\n", "docs/my notes.md": "use --no-ver" + "ify never\n"})
+        self.check(0, {"web/package.json": '{"scripts": {"prepare": "husky || true"}}\n', ".github/workflows/deploy.yml": "      - run: docker stop app || true\n"})
 
     def test_a_deleted_or_disabled_test_file_fails_but_a_moved_one_passes(self):
         self.check(1, {}, delete=["tests/test_app.py"], says="tests/test_app.py")
@@ -514,6 +575,17 @@ class Packages(Case):
 
     def test_a_newer_version_with_the_same_hole_is_not_new(self):
         self.assertEqual(self.check([("left-pad", "GHSA-old", "1")], [("left-pad", "GHSA-old", "2")]).returncode, 0)
+
+    def test_a_lockfile_that_was_already_broken_can_be_repaired(self):
+        d = self.folder()
+        git("init", "-q", cwd=d)
+        self.write(d, {"osv": "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\ncd \"$last\" && cat holes.json\ngrep -q broken holes.json && exit 127 || exit 0\n"})
+        (d / "osv").chmod(0o755)
+        for text in ["broken", "{}"]:
+            self.write(d, {"holes.json": text})
+            git("add", "-A", cwd=d)
+            git("commit", "-qm", "x", cwd=d)
+        run("sh", str(FILES / ".starter/check-packages.sh"), str(d / "osv"), "HEAD^1", cwd=d, ok=True)
 
     def test_monday_shows_everything(self):
         self.assertEqual(self.check([], [("left-pad", "GHSA-old")], since=False).returncode, 1)
@@ -610,7 +682,19 @@ class RunTests(Case):
         self.assertNotEqual(self.outcome({**app, "backend/shop/tests.py": "def test_broken(): pass\n"})[0], 0)
         self.assertNotEqual(self.outcome({**app, "backend/shop/tests.py": "", "scripts/test_b.py": "def test_b(): assert False\n"})[0], 0)
 
+    def test_leaves_nothing_behind_that_a_linter_would_read(self):
+        look = "find . -name '*.js' | grep . && exit 1 || exit 0"
+        self.assertEqual(self.outcome({"requirements.txt": "coverage\n", "test_a.py": "def test_a(): assert True\n", "package.json": json.dumps({"scripts": {"lint": look}})})[0], 0)
+        with tempfile.TemporaryDirectory() as t:
+            d = pathlib.Path(t)
+            self.write(d, {"requirements.txt": "", "test_a.py": "def test_a(): assert True\n"})
+            shutil.copytree(FILES / ".starter", d / ".starter")
+            before = sorted(p.name for p in (d / ".starter").iterdir())
+            run("sh", ".starter/run-tests.sh", cwd=d, ok=True)
+            self.assertEqual(sorted(p.name for p in (d / ".starter").iterdir()), before)
+
     def test_python(self):
+        self.assertEqual(self.outcome({"backend/requirements.txt": "", "backend/a.py": "A = 1\n", "backend/test_a.py": "from backend.a import A\ndef test_a(): assert A\n"})[0], 0)
         self.assertEqual(self.outcome({"test_a.py": "def test_a(): assert True\n"})[0], 0)
         self.assertNotEqual(self.outcome({"tests/test_a.py": "def test_a(): assert False\n"})[0], 0)
 

@@ -22,7 +22,7 @@ fi
 project=$(pwd)
 
 # --- Look first
-for item in .claude .claude/* .githooks .github .github/* .starter .gitignore; do
+for item in .claude .claude/* .githooks .github .github/* .starter .gitignore .prettierignore; do
   [ ! -L "$item" ] || stop "$item is a shortcut to somewhere else, so the starter could change files outside this project."
 done
 clash=$(cd "$here/files" && { find . -type f; echo ./.starter/README.md; } | while read -r f; do
@@ -74,10 +74,14 @@ fi
   cp "$here/files/$f" "$f"
 done
 cp "$here/README.md" .starter/README.md
-touch .gitignore
-if [ -s .gitignore ] && [ -n "$(tail -c 1 .gitignore)" ]; then echo >> .gitignore; fi
-for line in '.env' '.env.*' '!.env.example' '.starter/bin/' '.starter/venv/'; do
-  grep -qxF -- "$line" .gitignore || echo "$line" >> .gitignore
-done
+add_lines() { # add_lines <file> <line...>: adds the lines that aren't there yet
+  file=$1; shift
+  touch "$file"
+  if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then echo >>"$file"; fi
+  for line in "$@"; do grep -qxF -- "$line" "$file" || echo "$line" >>"$file"; done
+}
+add_lines .gitignore '.env' '.env.*' '!.env.example' '.starter/bin/'
+# Prettier would rewrite the starter's files, or call them wrong.
+add_lines .prettierignore '.starter/' '.claude/' '.github/dependabot.yml' '.github/workflows/checks.yml' '.github/workflows/safety-net.yml'
 sh .starter/install-scanner.sh ${hook:+--with-my-hooks}
 sh .starter/self-test.sh

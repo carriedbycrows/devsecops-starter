@@ -85,10 +85,26 @@ keywords = ["password", "passwd", "pwd", "passphrase"]
 [[rules.allowlists]]
 regexes = ['''^[\p{L}_-]+$''']
 
+[[rules]]
+id = "secret-in-settings-file"
+description = "A secret without quotes in a settings file or script"
+path = '''(?i)\.(ya?ml|ini|cfg|conf|properties|toml|sh|bash|zsh|env[^/]*)$|(^|/)Dockerfile[^/]*$'''
+regex = '''(?im)^[ \t-]*(?:(?:export|ENV|ARG)[ \t]+)?(?:[\w.-]*secret(?:[_-]?key)?|(?:[\w.-]*[_.-])?pass)[ \t]*[:=][ \t]*([^\s"'`#$<{\[|>&*!,(][^\s"'`#,]{7,})[ \t]*(?:[ \t]#[^\n]*)?\r?$'''
+secretGroup = 1
+keywords = ["secret", "pass"]
+[[rules.allowlists]]
+regexes = [
+  '''^[^0-9]+$''',
+  '''^(arn:|op://|vault:|projects/|/run/secrets/)''', # where the secret is kept, not the secret
+]
+
 # Harmless text next to the word "password".
 [[allowlists]]
 targetRules = ["plain-password", "plain-secret", "password-in-address", "password-as-fallback", "password-in-sql", "password-in-settings-file"]
 regexes = [
+  '''^[<\[{(]+[\w -]+[>\]})]+$''', # "<password>" and "[YOUR-PASSWORD]" show where one goes
+  '''^\$\{[A-Za-z0-9_.]+\}/[A-Za-z0-9/_.-]*$''', # an address, such as `${base}/auth/reset`
+  '''^[a-z]*\[[a-z-]+=$''', # looks for a field on a page, such as input[name="password"]
   '''^\$\{[A-Za-z0-9_.]+(:[-?])?\}$''', # "${DB_PASSWORD}" only points at a setting
   '''(?i)^(required|invalid|incorrect|missing|optional|hidden|visible|disabled|undefined|string|pass)[.!:*]?$''',
   '''(?i)^[a-z/_.:*!-]*passw(or)?d[a-z/_.:*!-]*$''', # "current-password", "/forgot-password", "auth.password.label"

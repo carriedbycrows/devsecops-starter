@@ -6,7 +6,10 @@ set -eu
 cd "$(dirname "$0")/.."
 if [ -f .starter/my-tests.sh ]; then exec sh -e .starter/my-tests.sh; fi
 top=$(pwd)
-tools=$top/.starter/venv/tools/bin
+# Outside the project, so that the project's own linters don't read what is installed here.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tools=${STARTER_TOOLS:-$work}
 tested=no
 failed=
 list() { find . \( -name node_modules -o -name .starter -o -name .git -o -name .venv -o -name venv \) -prune -o -type f \( "$@" \) -print; }
@@ -76,13 +79,31 @@ while IFS= read -r folder; do
     if [ ! -x "$tools/uv" ]; then fail "$folder: uv isn't installed here"; continue; fi
     set -- "$tools/uv" run --locked --all-extras --all-groups --with pytest --with mypy python
   else
-    env=$top/.starter/venv/$n
+    env=$work/$n
     python3 -m venv "$env"
     set -- "$env/bin/python"
     for file in requirements.txt requirements-dev.txt; do
       [ ! -f "$folder/$file" ] || attempt "$folder" "$@" -m pip install -q --disable-pip-version-check -r "$file"
     done
-    if [ -f "$settings" ]; then "$@" .starter/python-packages.py "$settings" >"$env/packages.txt"; fi
+    if [ -f "$settings" ]; then "$@" - "$settings" >"$env/packages.txt" <<'PY'
+# The packages that a pyproject.toml asks for, tests included, one per line.
+import sys
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10 and older
+    from pip._vendor import tomli as tomllib
+
+with open(sys.argv[1], "rb") as f:
+    settings = tomllib.load(f)
+project = settings.get("project", {})
+packages = list(project.get("dependencies", []))
+for groups in (project.get("optional-dependencies", {}), settings.get("dependency-groups", {})):
+    for name in ("dev", "test", "tests", "testing"):
+        packages += [p for p in groups.get(name, []) if isinstance(p, str)]
+print("\n".join(packages))
+PY
+    fi
     echo pytest >>"$env/packages.txt"
     [ "$mypy" = no ] || echo mypy >>"$env/packages.txt"
     attempt "$folder" "$@" -m pip install -q --disable-pip-version-check -r "$env/packages.txt"
@@ -114,7 +135,7 @@ $others
 LIST
   echo "== $folder: pytest"
   code=0
-  (cd "$folder" && PYTHONPATH="src:.${PYTHONPATH:+:$PYTHONPATH}" "$@") </dev/null || code=$?
+  (cd "$folder" && PYTHONPATH="src:.:$top${PYTHONPATH:+:$PYTHONPATH}" "$@") </dev/null || code=$?
   # pytest answers 5 when it found no tests at all.
   if [ "$code" -ne 5 ]; then tested=yes; [ "$code" -eq 0 ] || fail "$folder: pytest"; fi
 done <<EOF

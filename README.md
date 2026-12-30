@@ -16,7 +16,7 @@ One command adds the security checks and working habits a careful team would set
 | While Claude works | It is stopped from skipping the checks, force-pushing, printing `.env` files, and changing these safety files without asking | `.claude/hooks/guard.sh`, `.claude/settings.json` |
 | While Claude works | It agrees a plan with you, writes tests first and finds the cause before a fix | `.claude/rules/way-of-working.md` |
 | On GitHub, for each pull request | A red mark for passwords, unsafe packages, unsafe code, an unsafe GitHub setup, and failures in your project's own tests, lint and type checks | `.github/workflows/checks.yml`, `.starter/` |
-| On GitHub, for each pull request | A red mark for code without tests, deleted tests, and checks that are switched off, edited or told to skip something. This check runs from your main branch, so a pull request can't edit it away | `.github/workflows/safety-net.yml` |
+| On GitHub, for each pull request | A red mark for code without tests, fewer tests than before, and checks that are switched off, edited or told to skip something. This check runs from your main branch, so a pull request can't edit it away | `.github/workflows/safety-net.yml` |
 | Every Monday | The same scans on everything, also what was already there, and suggested package updates that are at least a week old | `.github/dependabot.yml` |
 | Before a merge | A second AI looks at the change, if you ask for it | `.claude/agents/reviewer.md` |
 | Before others use the app | Say "run before-you-go-live". It looks for the holes that automatic checks can't see | `.claude/skills/before-you-go-live/` |
@@ -52,15 +52,16 @@ zizmor.yml @your-name
 - **Old problems don't block new work.** The scans turn a pull request red only for what it adds. Monday's run lists the rest. Your own tests, lint and type checks are different: they must be green already.
 - **Git hooks of your own, such as Husky:** the setup stops and tells you. Add `--with-my-hooks` to the setup command, and it adds one line to your pre-commit hook, so both run. Everyone else on the project does the same once: `sh .starter/install-scanner.sh --with-my-hooks`.
 - **Your own `.claude/settings.json`:** Claude's limits are added to it. Your own `CLAUDE.md` and `.github/dependabot.yml` are left alone.
+- **Formatters:** Prettier and Ruff leave the starter's files alone. Tell another one, such as Biome, to skip `.claude` and `.starter`.
 - **Tests that need a database, yarn, Poetry or anything else unusual:** write the commands in `.starter/my-tests.sh`. Then only that file is run, and it stops at the first failure.
-- **Packages that must run something to install, such as `better-sqlite3`:** nothing from a package runs during installation on GitHub. Add `"postinstall": "npm rebuild better-sqlite3"` to the scripts in `package.json`.
+- **Packages that must run something to install, such as `better-sqlite3`:** nothing from a package runs during installation on GitHub. Add `"postinstall": "npm rebuild better-sqlite3"` to the scripts in `package.json`. For Prisma it's `"postinstall": "prisma generate"`.
 
 ## Your choices
 
 - **Merging and deploying:** Claude may do both. To be asked first, tell Claude: "Add these to `ask` in `.claude/settings.json`: `Bash(gh pr merge *)`, `Bash(git merge *)`, `Bash(git push *)`", and the same for the command you deploy with, such as `Bash(vercel *)`.
 - **A check is wrong this time:** give the reason in writing, so whoever merges can see it.
   - One line, such as a made-up password: end it with `gitleaks:allow reason: why`. For the code scan it's `nosemgrep reason: why`.
-  - A test you must skip: end the line with `reason: why`.
+  - A test you must skip, or a check you must switch off for a whole file: end the line with `reason: why`.
   - Code that needs no test, such as a changed text: put the line `No-test: why` in a commit message. A team that finds this too strict changes `CODE_NEEDS_A_TEST` to `no` in `safety-net.yml`. Then it's only a warning.
   - A deleted test or a change to the checks: put the line `Check-exception: why` in a commit message. The next two need that line too.
   - A package with a hole you accept for now: `.starter/check-packages.sh` shows what to write, with an end date.
@@ -82,15 +83,16 @@ It doesn't make an app secure. In particular:
 - **Merging:** two branches merged on your own computer aren't scanned at that moment. GitHub scans them in the pull request.
 - **Unsafe packages:** it only checks packages listed in a lockfile, such as `package-lock.json`, or a `requirements.txt`. Without one it goes green without having checked anything. Python packages without an exact version aren't properly checked either.
 - **Unsafe code:** the rules come from [Semgrep](https://semgrep.dev) while the check runs, so a new rule can turn a check red that was green before.
-- **Tests:** it finds npm, pnpm, pip and uv projects, in every folder. It checks that a test changed along with the code, not that the test is good. A test command that does nothing, such as `echo ok`, is green.
+- **Tests:** it finds npm, pnpm, pip and uv projects, in every folder. For Python it runs pytest or Django's own tests, Ruff, and mypy if you have settings for it. It checks that a test changed along with the code and that there aren't fewer than before, not that a test is good or was made easier. A test command that does nothing, such as `echo ok`, is green.
 - **Changes sent straight to `main`:** these are checked after they land, and not for missing tests or switched-off checks.
 - **The pull request that adds this starter** isn't judged by `safety-net.yml` yet. That starts when the file is on your main branch.
 - **Updates to the two downloaded scanners,** gitleaks and OSV-Scanner, come with a new version of this starter, not from Dependabot.
 
 ## What has been tried
 
-- **Its own tests:** 67 tests install the starter in throwaway projects and try more than 200 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
-- **On GitHub (30 Dec 2026):** in a private test project, a small Next.js and FastAPI app with a login page went green in under a minute, without a false alarm. A change with a mistake for the package scan, the code scan, the GitHub setup, the switched-off checks, the missing tests and the project's own tests went red on every one of them. A fake password went red in an earlier version.
+- **Its own tests:** 76 tests install the starter in throwaway projects and try more than 250 commands, passwords and changes on it. They run on Linux and Mac for every change to this repository.
+- **On GitHub (30 Dec 2026), in a private test project:** a small Next.js and FastAPI app with a login page went green in about a minute, without a false alarm. A pull request with one mistake for each check went red on every check. One that replaced the checks with `echo ok` was still red, because of `safety-net.yml`.
+- **On real work:** `safety-net.yml`'s rules, tried on the last 100 merged changes of four other projects, turned 10 of them red. Each had deleted tests or switched off a check.
 - **On a Mac (30 Dec 2026):** Claude unzipped and installed version 1 in about 25 seconds. Permissions were approved in advance, so time spent clicking Allow is not included.
 - **Not tried yet:** `protect-main.sh` against GitHub itself, only against a stand-in. Dependabot's weekly updates. A team using it on a real project.
 

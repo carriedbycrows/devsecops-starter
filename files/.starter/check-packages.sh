@@ -20,15 +20,12 @@ look() { # look <folder> <answer>
   code=0
   "$scanner" scan source --allow-no-lockfiles ${settings:+--config "$settings"} --format json -r "$1" >"$2" 2>"$work/messages" || code=$?
   # 0 is nothing found and 1 is something found. Anything else means it couldn't look.
-  if [ "$code" -gt 1 ]; then cat "$work/messages" >&2; echo "::error::The package scan couldn't do its work, so nothing is known."; exit 1; fi
+  [ "$code" -le 1 ]
 }
-look . "$work/now.json"
-if [ -n "$before" ]; then
-  git worktree add --quiet --detach "$work/before" "$before"
-  look "$work/before" "$work/then.json"
-else
-  echo '{}' >"$work/then.json"
-fi
+look . "$work/now.json" || { cat "$work/messages" >&2; echo "::error::The package scan couldn't do its work, so nothing is known."; exit 1; }
+# If the scan can't read what was there before, every hole found now counts as new.
+if [ -n "$before" ]; then git worktree add --quiet --detach "$work/before" "$before"; fi
+if [ -z "$before" ] || ! look "$work/before" "$work/then.json"; then echo '{}' >"$work/then.json"; fi
 python3 - "$work/then.json" "$work/now.json" <<'EOF'
 import json, sys
 
